@@ -107,7 +107,7 @@ export function AdminPanel({ provider, account }: AdminPanelProps) {
 
   return (
     <div>
-      <div className="tight-header-glass">
+      <div>
         <h1 className="scanline-title text-4xl md:text-5xl mb-3">Admin Panel</h1>
         <p className="text-lg font-bold" style={{ color: "#000000" }}>
           Manage staking pools and reward allocations.

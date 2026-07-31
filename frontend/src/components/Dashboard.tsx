@@ -59,7 +59,7 @@ export function Dashboard({
         ref={setRef(0)}
         className="scroll-entry mb-10 flex flex-col gap-6"
       >
-        <div className="tight-header-glass">
+        <div>
           <h1 className="scanline-title text-5xl md:text-6xl mb-3 whitespace-nowrap">
             Active Pools
           </h1>

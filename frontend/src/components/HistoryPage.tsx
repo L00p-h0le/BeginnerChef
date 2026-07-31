@@ -131,7 +131,7 @@ export function HistoryPage({ provider }: HistoryPageProps) {
     <div>
       {/* Page Header */}
       <div className="flex items-center justify-between gap-4 mb-6">
-        <div className="tight-header-glass">
+        <div>
           <h1 className="scanline-title text-5xl md:text-6xl mb-3">
             Transaction History
           </h1>

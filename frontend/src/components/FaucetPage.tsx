@@ -68,7 +68,7 @@ export function FaucetPage({ provider }: FaucetPageProps) {
   return (
     <div>
       {/* Page Header */}
-      <div className="tight-header-glass">
+      <div>
         <h1 className="scanline-title text-5xl md:text-6xl mb-3">
           Faucet
         </h1>

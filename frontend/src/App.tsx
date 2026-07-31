@@ -1,4 +1,4 @@
-import { Routes, Route, useLocation } from "react-router-dom";
+import { Routes, Route } from "react-router-dom";
 import { Toaster } from "sonner";
 import { useWeb3 } from "./hooks/useWeb3";
 import { Navbar } from "./components/Navbar";
@@ -23,14 +23,8 @@ function App() {
     disconnectWallet,
   } = useWeb3();
 
-  const location = useLocation();
-
   return (
-    <div
-      className={`min-h-screen flex flex-col ${
-        location.pathname !== "/" ? "dotted-grid-bg" : ""
-      }`}
-    >
+    <div className="min-h-screen flex flex-col">
       <Toaster theme="light" position="bottom-right" />
 
       {/* ── Navbar ── */}
