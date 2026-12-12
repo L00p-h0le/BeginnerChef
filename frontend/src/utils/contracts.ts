@@ -1,36 +1,81 @@
-import { BrowserProvider, Contract, formatEther, parseEther } from "ethers";
-import BeginnerChefABI from "../abi/BeginnerChef.json";
-import ERC20ABI from "../abi/ERC20.json";
+import type { Abi, Address } from "viem";
+import { sepolia } from "wagmi/chains";
+import { anvil } from "../config/wagmi";
+import { beginnerChefAbi } from "../abi/beginnerChef";
+import { beginnerChefV1Abi } from "../abi/beginnerChefV1";
+import { mockErc20Abi } from "../abi/mockErc20";
 
-// Contracts from Handoff
-export const CHEF_ADDRESS = "0x389F8290344516f2973E5E5f145537d6b7613086";
-export const REWARD_TOKEN_ADDRESS = "0x73cb4331a2851D8CFc24741EcfeE8456DA482DE9";
+/**
+ * Which chain and deployment the app talks to.
+ *
+ * Deployments live in src/config/deployments/<chainId>.json and are written by
+ * `npm run sync:sepolia` / `npm run sync:anvil` from Foundry's broadcast output, so a redeploy
+ * never means editing addresses by hand. VITE_CHAIN_ID picks the chain (default: Sepolia).
+ */
+interface Deployment {
+  chainId: number;
+  /** "v1" = the contract live on Sepolia before the v2 redeploy; "latest" = this repo's contract. */
+  abi: "v1" | "latest";
+  chef: Address;
+  rewardToken: Address;
+  deployBlock: number;
+  pools: { pid: number; address: Address; symbol: string }[];
+}
 
-export const POOLS = [
-  { pid: 0, address: "0xa34C789F150E3A8Aa7d9fD2ff9F8B2B9aea5CC0c", symbol: "mETH" },
-  { pid: 1, address: "0x2C5e38AAd5d722DA0617B6C71a23d13117036836", symbol: "mUSDC" },
-  { pid: 2, address: "0x9a643400336928038CEd410D12d0C002709Ca147", symbol: "mBTC" },
-  { pid: 3, address: "0x4B7C5AD87567c712A19f27d9Ed88eA7fdc2E1d75", symbol: "mSOL" },
-];
+const deployments = import.meta.glob<Deployment>("../config/deployments/*.json", { eager: true, import: "default" });
 
-export const EXPECTED_CHAIN_ID = 11155111; // Sepolia
+const chainId = Number(import.meta.env.VITE_CHAIN_ID || sepolia.id);
+export const CHAIN = chainId === anvil.id ? anvil : sepolia;
+export const CHAIN_LABEL = CHAIN.id === anvil.id ? "Anvil (local)" : CHAIN.name;
 
-export const getProvider = () => {
-  if (window.ethereum) {
-    return new BrowserProvider(window.ethereum);
-  }
-  return null;
+const deployment = Object.values(deployments).find((d) => d.chainId === CHAIN.id);
+if (!deployment) {
+  throw new Error(`No deployment for chain ${CHAIN.id}. Deploy the contracts, then run "npm run sync:anvil" or "npm run sync:sepolia".`);
+}
+
+export const CHEF_ADDRESS = deployment.chef;
+export const REWARD_TOKEN_ADDRESS = deployment.rewardToken;
+/** Block the chef was deployed in: no events exist before it, so log queries start here. */
+export const CHEF_DEPLOY_BLOCK = BigInt(deployment.deployBlock);
+
+export interface PoolConfig {
+  pid: number;
+  address: Address;
+  symbol: string;
+}
+export const POOLS: readonly PoolConfig[] = deployment.pools;
+export const getPoolSymbol = (pid: number) => POOLS.find((p) => p.pid === pid)?.symbol ?? `PID-${pid}`;
+
+// ---- ABI & capabilities ----
+
+const runtimeChefAbi: Abi = deployment.abi === "v1" ? beginnerChefV1Abi : beginnerChefAbi;
+const hasFunction = (name: string) => runtimeChefAbi.some((item) => item.type === "function" && item.name === name);
+
+/**
+ * What the deployed contract supports. The UI checks these instead of version numbers, so the same
+ * code works against the live v1 contract and the redeployed one.
+ */
+export const FEATURES = {
+  harvest: hasFunction("harvest"), // v1 claims with withdraw(pid, 0)
+  emissionSchedule: hasFunction("endTime"),
+  totalStaked: deployment.abi !== "v1", // v1 poolInfo has no totalStaked field
+  locks: hasFunction("lockTiers"),
+  permit: hasFunction("depositWithPermit"), // gasless approval via EIP-2612 signature
 };
 
-export const getChefContract = async (provider: BrowserProvider) => {
-  const signer = await provider.getSigner();
-  return new Contract(CHEF_ADDRESS, BeginnerChefABI, signer);
-};
+/**
+ * Typed with the latest ABI (so new functions type-check) but uses the deployment's real ABI at
+ * runtime. Reads/writes that only exist in newer versions must be gated with FEATURES.
+ */
+export const chefContract = {
+  address: CHEF_ADDRESS,
+  abi: runtimeChefAbi as typeof beginnerChefAbi,
+  chainId: CHAIN.id,
+} as const;
+export const tokenContract = (address: Address) => ({ address, abi: mockErc20Abi, chainId: CHAIN.id }) as const;
 
-export const getERC20Contract = async (address: string, provider: BrowserProvider) => {
-  const signer = await provider.getSigner();
-  return new Contract(address, ERC20ABI, signer);
-};
+// ---- Explorer links (none on a local chain) ----
 
-export const formatUnits = (value: bigint) => formatEther(value);
-export const parseUnits = (value: string) => parseEther(value);
+const explorer = CHAIN.blockExplorers?.default.url;
+export const txUrl = (hash: string) => (explorer ? `${explorer}/tx/${hash}` : null);
+export const addressUrl = (addr: string) => (explorer ? `${explorer}/address/${addr}` : null);

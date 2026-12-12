@@ -1,310 +1,168 @@
-import { useState, useEffect, useCallback } from "react";
-import { BrowserProvider, formatUnits } from "ethers";
-import { getChefContract, POOLS } from "../utils/contracts";
+import { useMemo, useState } from "react";
+import { useConnection } from "wagmi";
+import { useActivity, type ActivityType } from "../hooks/useActivity";
+import { MOCK_PRICES_USD, formatToken } from "../utils/apr";
+import { POOLS, getPoolSymbol, txUrl } from "../utils/contracts";
+import { LOCK_TIERS } from "../utils/locks";
+import { buildTvlSeries } from "../utils/tvl";
+import { TvlChart } from "./TvlChart";
 
-interface HistoryPageProps {
-  provider: BrowserProvider | null;
-}
-
-interface TxEvent {
-  type: "Deposit" | "Withdraw";
-  user: string;
-  pid: number;
-  amount: string;
-  blockNumber: number;
-  txHash: string;
-  timestamp?: number;
-}
-
-const EVENT_STYLES: Record<string, { icon: string; bg: string; color: string }> = {
-  Deposit: {
-    icon: "\u2193",
-    bg: "var(--color-accent-green)",
-    color: "var(--color-accent-green-text)",
-  },
-  Withdraw: {
-    icon: "\u2191",
-    bg: "var(--color-accent-yellow)",
-    color: "var(--color-accent-yellow-text)",
-  },
+const STYLES: Record<ActivityType, { label: string; icon: string; bg: string; color: string; sign: string }> = {
+  Deposit: { label: "Staked", icon: "↓", bg: "var(--color-accent-green)", color: "var(--color-accent-green-text)", sign: "+" },
+  Withdraw: { label: "Withdrew", icon: "↑", bg: "var(--color-accent-yellow)", color: "var(--color-accent-yellow-text)", sign: "−" },
+  EmergencyWithdraw: { label: "Emergency withdrew", icon: "!", bg: "var(--color-accent-red)", color: "var(--color-accent-red-text)", sign: "−" },
+  Claim: { label: "Claimed rewards", icon: "★", bg: "var(--color-accent-blue)", color: "var(--color-accent-blue-text)", sign: "+" },
+  Lock: { label: "Locked stake", icon: "🔒", bg: "var(--color-accent-blue)", color: "var(--color-accent-blue-text)", sign: "" },
 };
 
-function getPoolSymbol(pid: number): string {
-  const pool = POOLS.find((p) => p.pid === pid);
-  return pool ? pool.symbol : `PID-${pid}`;
-}
+const lockLabel = (tier?: number) => (tier !== undefined ? LOCK_TIERS[tier]?.label : undefined);
 
-function shortenHash(hash: string): string {
-  return `${hash.substring(0, 6)}\u2026${hash.substring(hash.length - 4)}`;
-}
+const short = (s: string) => `${s.slice(0, 6)}…${s.slice(-4)}`;
 
-export function HistoryPage({ provider }: HistoryPageProps) {
-  const [events, setEvents] = useState<TxEvent[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+const formatTime = (ts?: number) =>
+  ts
+    ? new Date(ts * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+    : "";
 
-  const loadEvents = useCallback(async () => {
-    if (!provider) return;
-    setLoading(true);
-    setError("");
+export function HistoryPage() {
+  const { address } = useConnection();
+  const [scope, setScope] = useState<"mine" | "all">("mine");
+  const { data, isLoading, isFetching, isError, refetch } = useActivity();
 
-    try {
-      const chef = await getChefContract(provider);
-      const signer = await provider.getSigner();
-      const userAddr = await signer.getAddress();
-
-      // Query Deposit and Withdraw events for this user
-      const depositFilter = chef.filters.Deposit(userAddr);
-      const withdrawFilter = chef.filters.Withdraw(userAddr);
-
-      const [deposits, withdrawals] = await Promise.all([
-        chef.queryFilter(depositFilter, -10000),
-        chef.queryFilter(withdrawFilter, -10000),
-      ]);
-
-      const allEvents: TxEvent[] = [];
-
-      for (const ev of deposits) {
-        const args = (ev as any).args;
-        if (!args) continue;
-        allEvents.push({
-          type: "Deposit",
-          user: args.user,
-          pid: Number(args.pid),
-          amount: formatUnits(args.amount, 18),
-          blockNumber: ev.blockNumber,
-          txHash: ev.transactionHash,
-        });
-      }
-
-      for (const ev of withdrawals) {
-        const args = (ev as any).args;
-        if (!args) continue;
-        allEvents.push({
-          type: "Withdraw",
-          user: args.user,
-          pid: Number(args.pid),
-          amount: formatUnits(args.amount, 18),
-          blockNumber: ev.blockNumber,
-          txHash: ev.transactionHash,
-        });
-      }
-
-      // Sort descending by block number
-      allEvents.sort((a, b) => b.blockNumber - a.blockNumber);
-
-      // Fetch timestamps for recent events (top 20)
-      const recent = allEvents.slice(0, 20);
-      for (const ev of recent) {
-        try {
-          const block = await provider.getBlock(ev.blockNumber);
-          if (block) ev.timestamp = block.timestamp;
-        } catch {
-          // timestamp stays undefined
-        }
-      }
-
-      setEvents(allEvents);
-    } catch (err) {
-      console.error("Failed to load events", err);
-      setError("Failed to load transaction history.");
-    }
-    setLoading(false);
-  }, [provider]);
-
-  useEffect(() => {
-    loadEvents();
-  }, [loadEvents]);
-
-  const formatTime = (timestamp?: number) => {
-    if (!timestamp) return "";
-    const date = new Date(timestamp * 1000);
-    return date.toLocaleDateString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  };
+  const effectiveScope = address ? scope : "all";
+  const all = data?.events;
+  const events = (all ?? []).filter((e) => effectiveScope === "all" || e.user.toLowerCase() === address?.toLowerCase());
+  const tvl = useMemo(
+    () => (data ? buildTvlSeries(data.events, POOLS, MOCK_PRICES_USD, data.asOf) : []),
+    [data],
+  );
 
   return (
     <div>
-      {/* Page Header */}
-      <div className="flex items-center justify-between gap-4 mb-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="scanline-title text-5xl md:text-6xl mb-3">
-            Transaction History
-          </h1>
+          <h1 className="scanline-title text-4xl sm:text-5xl md:text-6xl mb-3">History</h1>
           <p className="text-lg font-bold" style={{ color: "#000000" }}>
-            Review your on-chain staking activity.
+            {data?.source === "subgraph"
+              ? "On-chain staking activity, indexed by The Graph."
+              : "On-chain staking activity, read straight from contract events."}
           </p>
         </div>
-        {provider && (
-          <button
-            onClick={loadEvents}
-            disabled={loading}
-            className="ghost-btn px-4 py-2 text-sm"
-            style={{ borderRadius: "8px" }}
-          >
-            {loading ? "Refreshing..." : "Refresh"}
+        <div className="flex items-center gap-2">
+          {address && (
+            <div className="flex p-1 gap-1" style={{ background: "var(--color-surface)", border: "1px solid var(--color-surface-border)", borderRadius: "8px" }}>
+              {(["mine", "all"] as const).map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setScope(s)}
+                  className={`nav-link text-xs ${scope === s ? "active" : ""}`}
+                  aria-pressed={scope === s}
+                >
+                  {s === "mine" ? "My activity" : "All activity"}
+                </button>
+              ))}
+            </div>
+          )}
+          <button onClick={() => refetch()} disabled={isFetching} className="ghost-btn px-4 py-2 text-sm" style={{ borderRadius: "8px" }}>
+            {isFetching ? "Refreshing…" : "Refresh"}
           </button>
-        )}
+        </div>
       </div>
 
-      {/* Content */}
-      {!provider ? (
-        <div
-          className="text-center py-20"
-          style={{
-            borderRadius: "12px",
-            border: "1px dashed var(--color-surface-border)",
-            background: "var(--color-surface)",
-          }}
-        >
-          <p style={{ color: "var(--color-text-muted)", fontSize: "1.125rem" }}>
-            Connect your wallet to view transaction history.
-          </p>
-        </div>
-      ) : loading && events.length === 0 ? (
+      {tvl.length > 1 && (
+        <TvlChart points={tvl} labels={POOLS.map((p) => p.symbol)} estimated={!!all?.some((e) => e.timestamp === undefined)} />
+      )}
+
+      {isLoading ? (
         <div className="flex flex-col gap-3">
+          <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+            Scanning contract events since deployment…
+          </p>
           {[...Array(5)].map((_, i) => (
-            <div
-              key={i}
-              className="h-16 animate-pulse"
-              style={{
-                background: "var(--color-surface-high)",
-                borderRadius: "8px",
-              }}
-            />
+            <div key={i} className="skeleton h-16" />
           ))}
         </div>
-      ) : error ? (
-        <div
-          className="text-center py-12"
-          style={{
-            background: "var(--color-surface)",
-            borderRadius: "12px",
-            border: "1px solid var(--color-surface-border)",
-          }}
-        >
-          <p style={{ color: "var(--color-error)" }}>{error}</p>
-          <button
-            onClick={loadEvents}
-            className="ghost-btn px-4 py-2 text-sm mt-4"
-            style={{ borderRadius: "8px" }}
-          >
+      ) : isError ? (
+        <div className="glass-card text-center py-12">
+          <p style={{ color: "var(--color-error)" }}>Couldn't load events from the RPC.</p>
+          <button onClick={() => refetch()} className="ghost-btn px-4 py-2 text-sm mt-4" style={{ borderRadius: "8px" }}>
             Retry
           </button>
         </div>
       ) : events.length === 0 ? (
-        <div
-          className="text-center py-20"
-          style={{
-            background: "var(--color-surface)",
-            borderRadius: "12px",
-            border: "1px solid var(--color-surface-border)",
-          }}
-        >
+        <div className="glass-card text-center py-16">
           <p className="text-lg mb-1" style={{ color: "var(--color-text-muted)" }}>
-            No transactions yet
+            No activity yet
           </p>
           <p className="text-sm" style={{ color: "var(--color-text-muted)" }}>
-            Stake or withdraw tokens to see activity here.
+            {effectiveScope === "mine" ? "Stake or withdraw to see your transactions here." : "Nobody has staked yet."}
           </p>
         </div>
       ) : (
-        <div className="flex flex-col gap-2">
-          {events.map((ev, idx) => {
-            const meta = EVENT_STYLES[ev.type];
-            const isDeposit = ev.type === "Deposit";
+        <ul className="flex flex-col gap-2">
+          {events.map((ev) => {
+            const isClaim = ev.type === "Claim";
+            const isLock = ev.type === "Lock";
+            const s = STYLES[ev.type];
+            const symbol = getPoolSymbol(ev.pid);
             return (
-              <div
-                key={`${ev.txHash}-${idx}`}
-                className="flex items-center gap-4 px-5 py-4 transition-colors"
-                style={{
-                  background: "var(--color-surface)",
-                  borderRadius: "8px",
-                  border: "1px solid var(--color-surface-border)",
-                }}
-                onMouseEnter={(e) => {
-                  (e.currentTarget as HTMLDivElement).style.background = "var(--color-surface-high)";
-                }}
-                onMouseLeave={(e) => {
-                  (e.currentTarget as HTMLDivElement).style.background = "var(--color-surface)";
-                }}
+              <li
+                key={`${ev.txHash}-${ev.logIndex}`}
+                className="flex items-center gap-3 sm:gap-4 px-4 sm:px-5 py-4"
+                style={{ background: "var(--color-surface)", borderRadius: "8px", border: "1px solid var(--color-surface-border)" }}
               >
-                {/* Icon */}
                 <div
                   className="w-9 h-9 flex items-center justify-center text-base font-bold shrink-0"
-                  style={{
-                    background: meta.bg,
-                    color: meta.color,
-                    borderRadius: "8px",
-                  }}
+                  style={{ background: s.bg, color: s.color, borderRadius: "8px" }}
+                  aria-hidden
                 >
-                  {meta.icon}
+                  {s.icon}
                 </div>
-
-                {/* Details */}
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="font-semibold text-sm"
-                      style={{ color: "var(--color-text-primary)" }}
-                    >
-                      {ev.type === "Deposit" ? "Staked" : "Withdrew"} {getPoolSymbol(ev.pid)}
+                  <div className="flex flex-wrap items-center gap-x-2">
+                    <span className="font-semibold text-sm">
+                      {s.label} {isClaim ? `from ${symbol} pool` : isLock ? `in ${symbol} pool` : symbol}
                     </span>
-                    {ev.timestamp && (
-                      <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
-                        {formatTime(ev.timestamp)}
+                    {lockLabel(ev.lockTier) && ev.lockTier! > 0 && (
+                      <span className="text-xs" style={{ color: "var(--color-accent-blue-text)" }}>
+                        🔒 {lockLabel(ev.lockTier)}
                       </span>
                     )}
+                    <span className="text-xs" style={{ color: "var(--color-text-muted)" }}>
+                      {formatTime(ev.timestamp)}
+                    </span>
                   </div>
-                  <a
-                    href={`https://sepolia.etherscan.io/tx/${ev.txHash}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs transition-colors flex items-center gap-1"
-                    style={{
-                      color: "var(--color-text-muted)",
-                      fontFamily: "var(--font-mono)",
-                      width: "fit-content",
-                    }}
-                    onMouseEnter={(e) => {
-                      (e.currentTarget as HTMLAnchorElement).style.color = "var(--color-text-primary)";
-                    }}
-                    onMouseLeave={(e) => {
-                      (e.currentTarget as HTMLAnchorElement).style.color = "var(--color-text-muted)";
-                    }}
-                  >
-                    {shortenHash(ev.txHash)}
-                    <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="opacity-70">
-                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-                      <polyline points="15 3 21 3 21 9"></polyline>
-                      <line x1="10" y1="14" x2="21" y2="3"></line>
-                    </svg>
-                  </a>
+                  <div className="flex flex-wrap gap-x-3 text-xs" style={{ color: "var(--color-text-muted)", fontFamily: "var(--font-mono)" }}>
+                    {effectiveScope === "all" && <span>{short(ev.user)}</span>}
+                    {txUrl(ev.txHash) ? (
+                      <a href={txUrl(ev.txHash)!} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                        {short(ev.txHash)} ↗
+                      </a>
+                    ) : (
+                      <span>{short(ev.txHash)}</span>
+                    )}
+                  </div>
                 </div>
-
-                {/* Amount */}
-                <div className="text-right shrink-0">
-                  <span
-                    className="font-semibold text-sm tabular-nums"
-                    style={{
-                      color: isDeposit
-                        ? "var(--color-accent-green-text)"
-                        : "var(--color-accent-yellow-text)",
-                      fontFamily: "var(--font-mono)",
-                    }}
-                  >
-                    {isDeposit ? "+" : "-"}
-                    {Number(ev.amount).toFixed(2)} {getPoolSymbol(ev.pid)}
-                  </span>
+                <div className="font-semibold text-sm tabular-nums text-right shrink-0" style={{ color: s.color, fontFamily: "var(--font-mono)" }}>
+                  <div>
+                    {isLock
+                      ? ""
+                      : isClaim
+                      ? ev.amount > 0n
+                        ? `+${formatToken(ev.amount, 2)} RWD`
+                        : "RWD" /* v1 logs don't record the amount claimed */
+                      : `${s.sign}${formatToken(ev.amount, 2)} ${symbol}`}
+                  </div>
+                  {!isClaim && ev.rewardPaid > 0n && (
+                    <div className="text-xs font-normal" style={{ color: "var(--color-accent-blue-text)" }}>
+                      +{formatToken(ev.rewardPaid, 2)} RWD
+                    </div>
+                  )}
                 </div>
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
     </div>
   );

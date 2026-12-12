@@ -1,207 +1,97 @@
-import { useEffect, useRef } from "react";
-import { BrowserProvider } from "ethers";
-import { POOLS } from "../utils/contracts";
-import { PoolCard } from "./PoolCard";
+import { formatUnits } from "viem";
+import { FEATURES } from "../utils/contracts";
+import { useProtocolData } from "../hooks/useProtocolData";
+import { useChainTime } from "../hooks/useChainTime";
+import { useScrollReveal } from "../hooks/useScrollReveal";
+import { MOCK_PRICES_USD, formatToken, formatUsd } from "../utils/apr";
+import { PoolCard, PoolCardSkeleton } from "./PoolCard";
+import { StatCard } from "./StatCard";
 
-/** Scroll-entry observer hook */
-function useScrollReveal() {
-  const refs = useRef<(HTMLElement | null)[]>([]);
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("visible");
-          }
-        });
-      },
-      { threshold: 0.1 }
-    );
-
-    refs.current.forEach((el) => {
-      if (el) observer.observe(el);
-    });
-
-    return () => observer.disconnect();
-  }, []);
-
-  return (index: number) => (el: HTMLElement | null) => {
-    refs.current[index] = el;
-  };
+/** How long the reserve lasts at the current rate (ignores rewards already owed). */
+function runwayHint(reserve: bigint, rate: bigint): string {
+  if (rate === 0n) return "Emissions are paused";
+  const days = Number(reserve / rate) / 86_400;
+  return `≈ ${days.toFixed(0)} days of emissions at the current rate`;
 }
 
-export function Dashboard({
-  provider,
-  account,
-  connectWallet,
-  totalAllocPoint,
-  rewardRate,
-  globalTVL,
-  totalUserStaked,
-  totalUserClaimable,
-}: {
-  provider: BrowserProvider | null;
-  account: string;
-  connectWallet: () => void;
-  totalAllocPoint: number;
-  rewardRate: string;
-  globalTVL: string;
-  totalUserStaked: string;
-  totalUserClaimable: string;
-}) {
+/** Compared with chain time, since that's what the contract stops emissions at. */
+function formatEnd(endTime: bigint, nowSec: number): string {
+  const left = Number(endTime) - nowSec;
+  if (left <= 0) return "Ended";
+  const days = Math.ceil(left / 86_400);
+  return days > 1 ? `in ${days} days` : "today";
+}
+
+export function Dashboard() {
   const setRef = useScrollReveal();
+  const data = useProtocolData();
+  const now = useChainTime();
+  const { isLoading, isError, user } = data;
 
   return (
     <div>
       {/* Header & Stats */}
-      <div
-        ref={setRef(0)}
-        className="scroll-entry mb-10 flex flex-col gap-6"
-      >
+      <div ref={setRef(0)} className="scroll-entry mb-10 flex flex-col gap-6">
         <div>
-          <h1 className="scanline-title text-5xl md:text-6xl mb-3 whitespace-nowrap">
-            Active Pools
-          </h1>
-          <p
-            className="text-lg font-bold"
-            style={{ color: "#000000" }}
-          >
-            Deposit LP tokens to earn RWD rewards in real-time.
+          <h1 className="scanline-title text-4xl sm:text-5xl md:text-6xl mb-3">Active Pools</h1>
+          <p className="text-lg font-bold" style={{ color: "#000000" }}>
+            Stake tokens to earn RWD rewards in real time.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-4">
-          <div
-            className="stat-card px-6 py-5 border border-[#EAEAEA] rounded-lg min-w-[180px]"
-          >
-            <p
-              className="text-xs font-semibold uppercase tracking-wider mb-1"
-              style={{
-                color: "var(--color-text-muted)",
-                letterSpacing: "0.05em",
-              }}
-            >
-              Reward Rate
-            </p>
-            <p
-              className="text-2xl font-bold tabular-nums"
-              style={{ fontFamily: "var(--font-mono)" }}
-            >
-              {rewardRate}{" "}
-              <span
-                className="text-sm font-normal"
-                style={{
-                  color: "var(--color-text-muted)",
-                  fontFamily: "var(--font-body)",
-                }}
-              >
-                RWD/sec
-              </span>
-            </p>
-          </div>
-          <div
-            className="stat-card px-6 py-5 border border-[#EAEAEA] rounded-lg min-w-[140px]"
-          >
-            <p
-              className="text-xs font-semibold uppercase tracking-wider mb-1"
-              style={{
-                color: "var(--color-text-muted)",
-                letterSpacing: "0.05em",
-              }}
-            >
-              Global TVL
-            </p>
-            <p
-              className="text-2xl font-bold tabular-nums"
-              style={{ fontFamily: "var(--font-mono)" }}
-            >
-              {Number(globalTVL).toFixed(2)}
-            </p>
-          </div>
-          {account && (
+          <StatCard
+            label="Total Value Locked"
+            value={formatUsd(data.globalTvlUsd)}
+            loading={isLoading}
+            hint="Valued at assumed mock prices"
+          />
+          <StatCard
+            label="Reward Rate"
+            value={Number(formatUnits(data.rewardPerSecond, 18)).toString()}
+            unit="RWD/sec"
+            loading={isLoading}
+          />
+          <StatCard
+            label="Reward Reserve"
+            value={formatToken(data.rewardReserve, 0)}
+            unit="RWD"
+            loading={isLoading}
+            hint={runwayHint(data.rewardReserve, data.rewardPerSecond)}
+          />
+          {FEATURES.emissionSchedule && data.endTime !== undefined && (
+            <StatCard label="Emissions End" value={formatEnd(data.endTime, now)} loading={isLoading} />
+          )}
+          {user && (
             <>
-              <div
-                className="stat-card px-6 py-5 border border-[#EAEAEA] rounded-lg min-w-[140px]"
-              >
-                <p
-                  className="text-xs font-semibold uppercase tracking-wider mb-1"
-                  style={{
-                    color: "var(--color-text-muted)",
-                    letterSpacing: "0.05em",
-                  }}
-                >
-                  My Staked
-                </p>
-                <p
-                  className="text-2xl font-bold tabular-nums"
-                  style={{ fontFamily: "var(--font-mono)" }}
-                >
-                  {Number(totalUserStaked).toFixed(2)}
-                </p>
-              </div>
-              <div
-                className="stat-card px-6 py-5 border border-[#EAEAEA] rounded-lg min-w-[140px]"
-              >
-                <p
-                  className="text-xs font-semibold uppercase tracking-wider mb-1"
-                  style={{
-                    color: "var(--color-text-muted)",
-                    letterSpacing: "0.05em",
-                  }}
-                >
-                  My Claimable
-                </p>
-                <p
-                  className="text-2xl font-bold tabular-nums"
-                  style={{ fontFamily: "var(--font-mono)", color: "var(--color-accent-green-text)" }}
-                >
-                  {Number(totalUserClaimable).toFixed(2)}
-                </p>
-              </div>
+              <StatCard label="My Staked" value={formatUsd(user.stakedUsd)} />
+              <StatCard label="My Claimable" value={formatToken(user.pending, 2)} unit="RWD" accent />
             </>
           )}
         </div>
+
+        {isError && (
+          <p className="text-sm" style={{ color: "var(--color-error)" }}>
+            Couldn't reach the Sepolia RPC. Data will refresh automatically when it's back.
+          </p>
+        )}
       </div>
 
-      {/* Pools Grid */}
+      {/* Pools Grid: visible without a wallet (read-only mode) */}
       <section ref={setRef(1)} className="scroll-entry stagger-1">
-        {!account ? (
-          <div
-            className="text-center py-20"
-            style={{
-              borderRadius: "12px",
-              border: "1px dashed var(--color-surface-border)",
-              background: "var(--color-surface)",
-            }}
-          >
-            <p
-              style={{ color: "var(--color-text-muted)", fontSize: "1.125rem" }}
-            >
-              Connect your wallet to view and interact with pools.
-            </p>
-            <button
-              onClick={connectWallet}
-              className="neo-btn px-7 py-3 text-sm font-semibold mt-6"
-              style={{ borderRadius: "6px" }}
-            >
-              Connect Wallet
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {POOLS.map((pool) => (
-              <PoolCard
-                key={pool.pid}
-                provider={provider}
-                pid={pool.pid}
-                address={pool.address}
-                symbol={pool.symbol}
-                totalAllocPoint={totalAllocPoint}
-              />
-            ))}
-          </div>
-        )}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {isLoading
+            ? data.pools.map((p) => <PoolCardSkeleton key={p.pid} />)
+            : data.pools.map((pool) => <PoolCard key={pool.pid} pool={pool} />)}
+        </div>
+
+        <p className="text-xs mt-6" style={{ color: "var(--color-text-muted)" }}>
+          Testnet tokens have no market price. USD values and APRs use assumed prices:{" "}
+          {Object.entries(MOCK_PRICES_USD)
+            .map(([sym, price]) => `${sym} $${price.toLocaleString()}`)
+            .join(" · ")}
+          .
+        </p>
       </section>
     </div>
   );

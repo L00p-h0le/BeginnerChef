@@ -1,4 +1,7 @@
-[
+// ABI of BeginnerChef v1, the version currently deployed on Sepolia. Kept so the app keeps working
+// against that deployment until the contract is redeployed.
+// `as const` lets viem/wagmi infer argument and return types from the ABI.
+export const beginnerChefV1Abi = [
   {
     "type": "constructor",
     "inputs": [
@@ -416,4 +419,4 @@
       }
     ]
   }
-]
+] as const;

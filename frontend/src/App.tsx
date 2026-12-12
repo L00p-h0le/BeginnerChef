@@ -1,88 +1,37 @@
-import { Routes, Route } from "react-router-dom";
+import { lazy, Suspense } from "react";
+import { Routes, Route, Navigate } from "react-router-dom";
 import { Toaster } from "sonner";
-import { useWeb3 } from "./hooks/useWeb3";
 import { Navbar } from "./components/Navbar";
 import { LandingPage } from "./components/LandingPage";
 import { Dashboard } from "./components/Dashboard";
-import { FaucetPage } from "./components/FaucetPage";
-import { HistoryPage } from "./components/HistoryPage";
-import { AdminPanel } from "./components/AdminPanel";
+
+// Secondary pages are code-split: their JS downloads the first time you open them.
+const FaucetPage = lazy(() => import("./components/FaucetPage").then((m) => ({ default: m.FaucetPage })));
+const HistoryPage = lazy(() => import("./components/HistoryPage").then((m) => ({ default: m.HistoryPage })));
+const AdminPanel = lazy(() => import("./components/AdminPanel").then((m) => ({ default: m.AdminPanel })));
+
+/** Constrained layout shared by the app pages (the landing page is full-width). */
+function Page({ children }: { children: React.ReactNode }) {
+  return (
+    <main className="max-w-[1200px] w-full mx-auto px-4 sm:px-6 py-8 sm:py-10 flex-1">
+      <Suspense fallback={<div className="skeleton h-64" />}>{children}</Suspense>
+    </main>
+  );
+}
 
 function App() {
-  const {
-    provider,
-    account,
-    isWrongNetwork,
-    totalAllocPoint,
-    rewardRate,
-    rwdBalance,
-    globalTVL,
-    totalUserStaked,
-    totalUserClaimable,
-    connectWallet,
-    disconnectWallet,
-  } = useWeb3();
-
+  // No wallet/provider props: every component reads what it needs from wagmi hooks.
   return (
     <div className="min-h-screen flex flex-col">
-      <Toaster theme="light" position="bottom-right" />
-
-      {/* ── Navbar ── */}
-      <Navbar
-        isWrongNetwork={isWrongNetwork}
-        account={account}
-        rwdBalance={rwdBalance}
-        connectWallet={connectWallet}
-        disconnectWallet={disconnectWallet}
-      />
-
-      {/* ── Page Content ── */}
+      <Toaster theme="light" position="bottom-right" richColors closeButton />
+      <Navbar />
       <Routes>
-        {/* Landing page gets full width */}
-        <Route path="/" element={<LandingPage connectWallet={connectWallet} />} />
-
-        {/* App pages get the constrained layout */}
-        <Route
-          path="/dashboard"
-          element={
-            <main className="max-w-[1200px] w-full mx-auto px-6 py-10 flex-1">
-              <Dashboard
-                provider={provider}
-                account={account}
-                connectWallet={connectWallet}
-                totalAllocPoint={totalAllocPoint}
-                rewardRate={rewardRate}
-                globalTVL={globalTVL}
-                totalUserStaked={totalUserStaked}
-                totalUserClaimable={totalUserClaimable}
-              />
-            </main>
-          }
-        />
-        <Route
-          path="/faucet"
-          element={
-            <main className="max-w-[1200px] w-full mx-auto px-6 py-10 flex-1">
-              <FaucetPage provider={provider} />
-            </main>
-          }
-        />
-        <Route
-          path="/history"
-          element={
-            <main className="max-w-[1200px] w-full mx-auto px-6 py-10 flex-1">
-              <HistoryPage provider={provider} />
-            </main>
-          }
-        />
-        <Route
-          path="/admin"
-          element={
-            <main className="max-w-[1200px] w-full mx-auto px-6 py-10 flex-1">
-              <AdminPanel provider={provider} account={account} />
-            </main>
-          }
-        />
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/dashboard" element={<Page><Dashboard /></Page>} />
+        <Route path="/faucet" element={<Page><FaucetPage /></Page>} />
+        <Route path="/history" element={<Page><HistoryPage /></Page>} />
+        <Route path="/admin" element={<Page><AdminPanel /></Page>} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </div>
   );
