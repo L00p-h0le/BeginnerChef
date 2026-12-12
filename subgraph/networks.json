@@ -1,0 +1,14 @@
+{
+  "sepolia": {
+    "BeginnerChef": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "startBlock": 0
+    }
+  },
+  "localhost": {
+    "BeginnerChef": {
+      "address": "0x4ed7c70f96b99c776995fb64377f0d4ab3b0e1c1",
+      "startBlock": 10
+    }
+  }
+}

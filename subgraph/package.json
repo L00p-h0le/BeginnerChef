@@ -1,0 +1,18 @@
+{
+  "name": "beginnerchef-subgraph",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "The Graph subgraph indexing BeginnerChef staking activity",
+  "scripts": {
+    "sync:abi": "node scripts/sync-abi.mjs",
+    "codegen": "graph codegen",
+    "build": "graph build --network sepolia",
+    "build:anvil": "graph build --network localhost",
+    "deploy": "graph deploy beginnerchef --network sepolia"
+  },
+  "devDependencies": {
+    "@graphprotocol/graph-cli": "^0.98.1",
+    "@graphprotocol/graph-ts": "^0.38.2"
+  }
+}

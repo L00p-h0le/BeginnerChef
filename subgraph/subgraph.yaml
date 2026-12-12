@@ -1,0 +1,50 @@
+specVersion: 1.0.0
+description: Staking activity, positions and daily TVL for the BeginnerChef staking contract
+schema:
+  file: ./schema.graphql
+indexerHints:
+  prune: auto
+dataSources:
+  - kind: ethereum/contract
+    name: BeginnerChef
+    network: sepolia
+    source:
+      abi: BeginnerChef
+      address: "0x0000000000000000000000000000000000000000"
+      startBlock: 0
+    mapping:
+      kind: ethereum/events
+      apiVersion: 0.0.9
+      language: wasm/assemblyscript
+      entities:
+        - Protocol
+        - Pool
+        - User
+        - Position
+        - Action
+        - PoolDayData
+      abis:
+        - name: BeginnerChef
+          file: ./abis/BeginnerChef.json
+      eventHandlers:
+        - event: PoolAdded(indexed uint256,indexed address,uint256)
+          handler: handlePoolAdded
+        - event: PoolSet(indexed uint256,uint256,uint256)
+          handler: handlePoolSet
+        - event: RewardPerSecondUpdated(uint256,uint256)
+          handler: handleRewardPerSecondUpdated
+        - event: Funded(indexed address,uint256)
+          handler: handleFunded
+        - event: Deposit(indexed address,indexed uint256,uint256)
+          handler: handleDeposit
+        - event: Withdraw(indexed address,indexed uint256,uint256)
+          handler: handleWithdraw
+        - event: EmergencyWithdraw(indexed address,indexed uint256,uint256)
+          handler: handleEmergencyWithdraw
+        - event: Harvest(indexed address,indexed uint256,uint256,uint256)
+          handler: handleHarvest
+        - event: Locked(indexed address,indexed uint256,uint256,uint256)
+          handler: handleLocked
+        - event: Kicked(indexed address,indexed uint256)
+          handler: handleKicked
+      file: ./src/beginner-chef.ts

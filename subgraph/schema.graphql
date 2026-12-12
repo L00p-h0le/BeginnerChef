@@ -1,0 +1,92 @@
+# Entities indexed from BeginnerChef events. Everything here can be recomputed from the chain,
+# so the subgraph is a cache that turns ~20 eth_getLogs round-trips into one GraphQL query.
+
+"Global totals. One entity, id = the chef's address."
+type Protocol @entity(immutable: false) {
+  id: Bytes!
+  poolCount: Int!
+  userCount: Int!
+  rewardPerSecond: BigInt!
+  totalAllocPoint: BigInt!
+  totalFunded: BigInt!
+  totalRewardsPaid: BigInt!
+}
+
+type Pool @entity(immutable: false) {
+  "pid as a string"
+  id: String!
+  pid: Int!
+  stakedToken: Bytes!
+  allocPoint: BigInt!
+  "Principal staked: deposits minus withdrawals (matches the contract's totalStaked)"
+  totalStaked: BigInt!
+  rewardsPaid: BigInt!
+  createdAt: BigInt!
+  positions: [Position!]! @derivedFrom(field: "pool")
+  dayData: [PoolDayData!]! @derivedFrom(field: "pool")
+}
+
+type User @entity(immutable: false) {
+  id: Bytes!
+  totalRewardsPaid: BigInt!
+  firstSeen: BigInt!
+  positions: [Position!]! @derivedFrom(field: "user")
+  actions: [Action!]! @derivedFrom(field: "user")
+}
+
+"One user's stake in one pool. id = pid-userAddress"
+type Position @entity(immutable: false) {
+  id: String!
+  user: User!
+  pool: Pool!
+  staked: BigInt!
+  lockTier: Int!
+  lockEnd: BigInt!
+  rewardsPaid: BigInt!
+}
+
+enum ActionType {
+  Deposit
+  Withdraw
+  EmergencyWithdraw
+  Harvest
+  Locked
+  Kicked
+}
+
+"""
+One row per user-facing event, exactly as emitted (a deposit that also pays rewards is a Deposit
+row plus a Harvest row in the same transaction). Immutable: events never change once indexed.
+"""
+type Action @entity(immutable: true) {
+  "txHash + logIndex"
+  id: Bytes!
+  type: ActionType!
+  user: User!
+  pool: Pool!
+  "Tokens moved for Deposit/Withdraw/EmergencyWithdraw; RWD paid for Harvest; 0 otherwise"
+  amount: BigInt!
+  "Harvest only: rewards owed but not paid (reward reserve ran short)"
+  stillOwed: BigInt
+  "Locked only"
+  lockTier: Int
+  lockEnd: BigInt
+  timestamp: BigInt!
+  blockNumber: BigInt!
+  txHash: Bytes!
+  logIndex: BigInt!
+}
+
+"Per-pool daily snapshot, for TVL-over-time charts. id = pid-dayIndex"
+type PoolDayData @entity(immutable: false) {
+  id: String!
+  pool: Pool!
+  "Unix timestamp of 00:00 UTC that day"
+  date: Int!
+  "totalStaked at the end of the day (the latest event of that day)"
+  totalStaked: BigInt!
+  deposited: BigInt!
+  withdrawn: BigInt!
+  rewardsPaid: BigInt!
+  actionCount: Int!
+}
