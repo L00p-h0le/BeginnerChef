@@ -1,0 +1,45 @@
+name: Contracts CI
+
+permissions: {}
+
+on:
+  push:
+    paths: ["contracts/**", ".github/workflows/contracts.yml"]
+  pull_request:
+    paths: ["contracts/**", ".github/workflows/contracts.yml"]
+  workflow_dispatch:
+
+jobs:
+  check:
+    name: Foundry
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Show Forge version
+        run: forge --version
+
+      - name: Check formatting
+        run: forge fmt --check
+
+      - name: Build
+        run: forge build --sizes
+
+      - name: Test (unit, fuzz, invariant)
+        run: forge test -vvv
+
+      - name: Coverage summary
+        run: forge coverage --report summary --no-match-path "test/Invariant/*" --no-match-coverage "(test|script|mocks)"
+
+      - name: Gas snapshot
+        run: forge snapshot --no-match-path "test/Invariant/*"

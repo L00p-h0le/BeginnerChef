@@ -1,7 +1,7 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-import {Test, console} from "forge-std/Test.sol";
+import {Test} from "forge-std/Test.sol";
 import {BeginnerChef} from "../src/BeginnerChef.sol";
 import {MockRWD} from "../src/mocks/MockRWD.sol";
 import {MockETH} from "../src/mocks/MockETH.sol";
@@ -9,6 +9,7 @@ import {MockUSDC} from "../src/mocks/MockUSDC.sol";
 import {MockFeeOnTransfer} from "../src/mocks/MockFeeOnTransfer.sol";
 import {MockMalicious} from "../src/mocks/MockMalicious.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 
 contract BeginnerChefTest is Test {
     BeginnerChef chef;
@@ -19,381 +20,802 @@ contract BeginnerChefTest is Test {
     address alice = address(0x1);
     address bob = address(0x2);
 
-    uint256 REWARD_PER_SECOND = 10 ether;
+    uint256 constant REWARD_PER_SECOND = 10 ether;
+    uint256 constant DURATION = 365 days;
+    uint256 endTime;
 
     function setUp() public {
         rewardToken = new MockRWD("Reward Token", "RWD");
         stakedToken1 = new MockETH("mETH", "mETH");
         stakedToken2 = new MockUSDC("mUSDC", "mUSDC");
 
-        chef = new BeginnerChef(rewardToken, REWARD_PER_SECOND);
+        endTime = block.timestamp + DURATION;
+        chef = new BeginnerChef(rewardToken, REWARD_PER_SECOND, endTime);
 
-        // Mint reward tokens to chef so it can pay out
-        rewardToken.mint(address(chef), 1_000_000 ether);
+        rewardToken.mint(address(chef), 1_000_000_000 ether);
 
-        // Mint staked tokens to users
-        stakedToken1.mint(alice, 10_000 ether);
-        stakedToken1.mint(bob, 10_000 ether);
-        stakedToken2.mint(alice, 10_000 ether);
-        stakedToken2.mint(bob, 10_000 ether);
+        _fundUser(alice);
+        _fundUser(bob);
+    }
 
-        // Approve chef to spend staked tokens
-        vm.startPrank(alice);
-        stakedToken1.approve(address(chef), type(uint256).max);
-        stakedToken2.approve(address(chef), type(uint256).max);
-        vm.stopPrank();
-
-        vm.startPrank(bob);
+    function _fundUser(address user) internal {
+        stakedToken1.mint(user, 10_000 ether);
+        stakedToken2.mint(user, 10_000 ether);
+        vm.startPrank(user);
         stakedToken1.approve(address(chef), type(uint256).max);
         stakedToken2.approve(address(chef), type(uint256).max);
         vm.stopPrank();
     }
 
+    function _staked(uint256 pid, address user) internal view returns (uint256 amount) {
+        (amount,,,,,) = chef.userInfo(pid, user);
+    }
+
+    function _totalStaked(uint256 pid) internal view returns (uint256 total) {
+        (,,,, total,) = chef.poolInfo(pid);
+    }
+
+    // =====================================================================
+    // Core reward math
+    // =====================================================================
+
     function test_SingleStaker_FullDuration() public {
-        chef.add(100, stakedToken1); // pid 0
-        
+        chef.add(100, stakedToken1);
         vm.prank(alice);
         chef.deposit(0, 100 ether);
 
-        skip(100); // 100 seconds
-
-        uint256 pending = chef.pendingRewards(0, alice);
-        assertEq(pending, 1000 ether);
+        skip(100);
+        assertEq(chef.pendingRewards(0, alice), 1000 ether);
     }
 
     function test_TwoStakers_ProportionalSplit() public {
-        chef.add(100, stakedToken1); // pid 0
+        chef.add(100, stakedToken1);
 
-        // t=0: Alice deposits 100
         vm.prank(alice);
-        chef.deposit(0, 100 ether);
-
-        // warp to t=10
-        skip(10); 
-
-        // t=10: Bob deposits 300
+        chef.deposit(0, 100 ether); // t=0
+        skip(10);
         vm.prank(bob);
-        chef.deposit(0, 300 ether);
-
-        // warp to t=20
+        chef.deposit(0, 300 ether); // t=10
         skip(10);
 
-        uint256 pendingAlice = chef.pendingRewards(0, alice);
-        uint256 pendingBob = chef.pendingRewards(0, bob);
-
-        assertEq(pendingAlice, 125 ether);
-        assertEq(pendingBob, 75 ether);
+        // 0-10: Alice alone → 100. 10-20: Alice 1/4 → 25, Bob 3/4 → 75.
+        assertEq(chef.pendingRewards(0, alice), 125 ether);
+        assertEq(chef.pendingRewards(0, bob), 75 ether);
     }
 
     function test_MultiPool_AllocPointSplit() public {
-        chef.add(300, stakedToken1); // pid 0
-        chef.add(100, stakedToken2); // pid 1
+        chef.add(300, stakedToken1);
+        chef.add(100, stakedToken2);
 
-        // Stake equally
         vm.startPrank(alice);
         chef.deposit(0, 100 ether);
         chef.deposit(1, 100 ether);
         vm.stopPrank();
 
-        skip(100); // 100 seconds
-
-        uint256 pendingPool0 = chef.pendingRewards(0, alice);
-        uint256 pendingPool1 = chef.pendingRewards(1, alice);
-
-        assertEq(pendingPool0, 750 ether);
-        assertEq(pendingPool1, 250 ether);
+        skip(100);
+        assertEq(chef.pendingRewards(0, alice), 750 ether);
+        assertEq(chef.pendingRewards(1, alice), 250 ether);
     }
 
     function test_Set_MidStream_DoesNotRetroactivelyChangeRewards() public {
-        chef.add(100, stakedToken1); // pid 0
-        chef.add(100, stakedToken2); // pid 1
+        chef.add(100, stakedToken1);
+        chef.add(100, stakedToken2);
 
         vm.prank(alice);
         chef.deposit(0, 100 ether);
 
-        skip(10); // 100 total rewards, pool 0 has 100/200 = 50% => 50 ether
-        
-        uint256 pendingBefore = chef.pendingRewards(0, alice);
-        assertEq(pendingBefore, 50 ether);
+        skip(10); // pool 0 has 50% → 50
+        assertEq(chef.pendingRewards(0, alice), 50 ether);
 
-        // Change alloc point to 300
         chef.set(0, 300);
+        assertEq(chef.pendingRewards(0, alice), 50 ether, "not retroactive");
 
-        uint256 pendingAfterSet = chef.pendingRewards(0, alice);
-        // Should not change retrospectively
-        assertEq(pendingAfterSet, pendingBefore);
-
-        skip(10); // 100 total rewards, pool 0 has 300/400 = 75% => 75 ether
-        uint256 pendingFinal = chef.pendingRewards(0, alice);
-        assertEq(pendingFinal, 50 ether + 75 ether);
+        skip(10); // pool 0 has 75% → 75
+        assertEq(chef.pendingRewards(0, alice), 125 ether);
     }
 
     function test_Deposit_ZeroTotalStaked_NoRewardsLost() public {
-        chef.add(100, stakedToken1); // pid 0
-
-        skip(100); // Nobody staked
+        chef.add(100, stakedToken1);
+        skip(100); // nobody staked: nothing accrues to anyone
 
         vm.prank(alice);
         chef.deposit(0, 100 ether);
+        assertEq(chef.pendingRewards(0, alice), 0);
 
-        // Immediate check
-        uint256 pendingImmediate = chef.pendingRewards(0, alice);
-        assertEq(pendingImmediate, 0);
-
-        skip(10); // 10 seconds of staking
-        uint256 pendingLater = chef.pendingRewards(0, alice);
-        assertEq(pendingLater, 100 ether);
+        skip(10);
+        assertEq(chef.pendingRewards(0, alice), 100 ether);
     }
 
     function test_Withdraw_RevertsIfAmountExceedsStake() public {
-        chef.add(100, stakedToken1); // pid 0
-        
+        chef.add(100, stakedToken1);
         vm.prank(alice);
         chef.deposit(0, 100 ether);
 
         vm.prank(alice);
-        vm.expectRevert(BeginnerChef.Invalid_Amount.selector);
+        vm.expectRevert(BeginnerChef.WithdrawExceedsStake.selector);
         chef.withdraw(0, 101 ether);
     }
 
     function test_Withdraw_HarvestsPendingRewardsCorrectly() public {
-        chef.add(100, stakedToken1); // pid 0
-        
+        chef.add(100, stakedToken1);
         vm.prank(alice);
         chef.deposit(0, 100 ether);
-
         skip(10);
 
-        uint256 pendingExpected = chef.pendingRewards(0, alice);
-        assertEq(pendingExpected, 100 ether);
-
         uint256 balBefore = rewardToken.balanceOf(alice);
-        
         vm.prank(alice);
-        chef.withdraw(0, 50 ether); // Partial withdraw
+        chef.withdraw(0, 50 ether);
 
-        uint256 balAfter = rewardToken.balanceOf(alice);
-        assertEq(balAfter - balBefore, pendingExpected);
-
-        (uint256 stakedAmount, ) = chef.userInfo(0, alice);
-        assertEq(stakedAmount, 50 ether);
+        assertEq(rewardToken.balanceOf(alice) - balBefore, 100 ether);
+        assertEq(_staked(0, alice), 50 ether);
+        assertEq(_totalStaked(0), 50 ether);
     }
 
     function test_EmergencyWithdraw_ForfeitsRewards() public {
-        chef.add(100, stakedToken1); // pid 0
-        
+        chef.add(100, stakedToken1);
         vm.prank(alice);
         chef.deposit(0, 100 ether);
+        skip(10);
+        assertGt(chef.pendingRewards(0, alice), 0);
 
-        skip(10); // accrue rewards
-
-        uint256 pendingExpected = chef.pendingRewards(0, alice);
-        assert(pendingExpected > 0);
-
-        uint256 rewardBalBefore = rewardToken.balanceOf(alice);
         uint256 stakedBalBefore = stakedToken1.balanceOf(alice);
-
         vm.prank(alice);
         chef.emergencyWithdraw(0);
 
-        uint256 rewardBalAfter = rewardToken.balanceOf(alice);
-        uint256 stakedBalAfter = stakedToken1.balanceOf(alice);
-
-        // No rewards
-        assertEq(rewardBalAfter, rewardBalBefore);
-        // Staked returned
-        assertEq(stakedBalAfter - stakedBalBefore, 100 ether);
-
-        (uint256 stakedAmount, uint256 rewardDebt) = chef.userInfo(0, alice);
-        assertEq(stakedAmount, 0);
-        assertEq(rewardDebt, 0);
-    }
-
-    function test_Set_RevertsOnInvalidPid() public {
-        // pid 0 doesn't exist
-        vm.expectRevert();
-        chef.set(0, 100);
+        assertEq(rewardToken.balanceOf(alice), 0, "no rewards");
+        assertEq(stakedToken1.balanceOf(alice) - stakedBalBefore, 100 ether, "principal back");
+        (uint256 staked, uint256 debt, uint256 unpaid,,,) = chef.userInfo(0, alice);
+        assertEq(staked + debt + unpaid, 0);
+        assertEq(_totalStaked(0), 0);
     }
 
     function test_PendingRewards_ZeroWhenNoStake() public {
-        chef.add(100, stakedToken1); // pid 0
-        
-        uint256 pending = chef.pendingRewards(0, bob);
-        assertEq(pending, 0);
+        chef.add(100, stakedToken1);
+        assertEq(chef.pendingRewards(0, bob), 0);
     }
+
+    // =====================================================================
+    // v2: harvest, pool validation, admin events
+    // =====================================================================
+
+    function test_Harvest_PaysWithoutChangingStake() public {
+        chef.add(100, stakedToken1);
+        vm.prank(alice);
+        chef.deposit(0, 100 ether);
+        skip(10);
+
+        vm.expectEmit(true, true, false, true, address(chef));
+        emit BeginnerChef.Harvest(alice, 0, 100 ether, 0);
+        vm.prank(alice);
+        chef.harvest(0);
+
+        assertEq(rewardToken.balanceOf(alice), 100 ether);
+        assertEq(_staked(0, alice), 100 ether);
+        assertEq(chef.pendingRewards(0, alice), 0);
+    }
+
+    function test_InvalidPool_RevertsEverywhere() public {
+        vm.expectRevert(BeginnerChef.InvalidPool.selector);
+        chef.set(0, 100);
+        vm.expectRevert(BeginnerChef.InvalidPool.selector);
+        chef.deposit(0, 1);
+        vm.expectRevert(BeginnerChef.InvalidPool.selector);
+        chef.withdraw(0, 0);
+        vm.expectRevert(BeginnerChef.InvalidPool.selector);
+        chef.harvest(0);
+        vm.expectRevert(BeginnerChef.InvalidPool.selector);
+        chef.pendingRewards(0, alice);
+    }
+
+    function test_Add_RevertsOnDuplicateToken() public {
+        chef.add(100, stakedToken1);
+        vm.expectRevert(BeginnerChef.PoolAlreadyExists.selector);
+        chef.add(50, stakedToken1);
+    }
+
+    function test_Add_RevertsOnRewardToken() public {
+        vm.expectRevert(BeginnerChef.RewardTokenNotStakeable.selector);
+        chef.add(100, rewardToken);
+    }
+
+    function test_Add_RevertsOnZeroAddress() public {
+        vm.expectRevert(BeginnerChef.ZeroAddress.selector);
+        chef.add(100, IERC20(address(0)));
+    }
+
+    function test_Admin_OnlyOwner() public {
+        vm.startPrank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
+        chef.add(100, stakedToken1);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
+        chef.setRewardPerSecond(1);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
+        chef.setEndTime(block.timestamp + 1);
+        vm.stopPrank();
+    }
+
+    function test_Admin_EmitsEvents() public {
+        vm.expectEmit(true, true, false, true, address(chef));
+        emit BeginnerChef.PoolAdded(0, stakedToken1, 100);
+        chef.add(100, stakedToken1);
+
+        vm.expectEmit(true, false, false, true, address(chef));
+        emit BeginnerChef.PoolSet(0, 100, 40);
+        chef.set(0, 40);
+
+        vm.expectEmit(false, false, false, true, address(chef));
+        emit BeginnerChef.RewardPerSecondUpdated(REWARD_PER_SECOND, 1 ether);
+        chef.setRewardPerSecond(1 ether);
+    }
+
+    function test_Ownership_IsTwoStep() public {
+        chef.transferOwnership(alice);
+        assertEq(chef.owner(), address(this), "owner unchanged until accepted");
+        assertEq(chef.pendingOwner(), alice);
+
+        vm.prank(alice);
+        chef.acceptOwnership();
+        assertEq(chef.owner(), alice);
+    }
+
+    // =====================================================================
+    // v2: emission schedule
+    // =====================================================================
+
+    function test_Constructor_RevertsOnPastEndTime() public {
+        vm.expectRevert(BeginnerChef.InvalidEndTime.selector);
+        new BeginnerChef(rewardToken, REWARD_PER_SECOND, block.timestamp);
+    }
+
+    function test_EndTime_StopsAccrual() public {
+        chef.add(100, stakedToken1);
+        vm.prank(alice);
+        chef.deposit(0, 100 ether);
+
+        vm.warp(endTime + 30 days);
+        assertEq(chef.pendingRewards(0, alice), DURATION * REWARD_PER_SECOND, "capped at endTime");
+    }
+
+    /// Extending emissions after they ended must not pay for the gap in which they were off.
+    function test_SetEndTime_ExtensionDoesNotPayTheGap() public {
+        chef.add(100, stakedToken1);
+        vm.prank(alice);
+        chef.deposit(0, 100 ether);
+        uint256 start = block.timestamp;
+
+        vm.warp(endTime + 100); // emissions have been off for 100 s
+        chef.setEndTime(block.timestamp + 1000);
+        skip(50);
+
+        uint256 expected = (endTime - start) * REWARD_PER_SECOND + 50 * REWARD_PER_SECOND;
+        assertEq(chef.pendingRewards(0, alice), expected);
+    }
+
+    function test_SetEndTime_RevertsInPast() public {
+        vm.expectRevert(BeginnerChef.InvalidEndTime.selector);
+        chef.setEndTime(block.timestamp);
+    }
+
+    function test_SetRewardPerSecond_NotRetroactive() public {
+        chef.add(100, stakedToken1);
+        vm.prank(alice);
+        chef.deposit(0, 100 ether);
+
+        skip(10); // 10 s × 10 = 100
+        chef.setRewardPerSecond(1 ether);
+        skip(10); // 10 s × 1 = 10
+        assertEq(chef.pendingRewards(0, alice), 110 ether);
+    }
+
+    function test_Fund_PullsTokensAndEmits() public {
+        rewardToken.mint(bob, 500 ether);
+        uint256 before = rewardToken.balanceOf(address(chef));
+
+        vm.startPrank(bob);
+        rewardToken.approve(address(chef), 500 ether);
+        vm.expectEmit(true, false, false, true, address(chef));
+        emit BeginnerChef.Funded(bob, 500 ether);
+        chef.fund(500 ether);
+        vm.stopPrank();
+
+        assertEq(rewardToken.balanceOf(address(chef)) - before, 500 ether);
+    }
+
+    // =====================================================================
+    // v2: EIP-2612 permit deposits
+    // =====================================================================
+
+    bytes32 constant PERMIT_TYPEHASH =
+        keccak256("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)");
+
+    function _signPermit(uint256 pk, address owner, uint256 value, uint256 deadline)
+        internal
+        view
+        returns (uint8 v, bytes32 r, bytes32 s)
+    {
+        bytes32 structHash = keccak256(
+            abi.encode(PERMIT_TYPEHASH, owner, address(chef), value, stakedToken1.nonces(owner), deadline)
+        );
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", stakedToken1.DOMAIN_SEPARATOR(), structHash));
+        (v, r, s) = vm.sign(pk, digest);
+    }
+
+    function test_DepositWithPermit_NoApproveNeeded() public {
+        (address carol, uint256 pk) = makeAddrAndKey("carol");
+        stakedToken1.mint(carol, 100 ether);
+        chef.add(100, stakedToken1);
+
+        uint256 deadline = block.timestamp + 1 hours;
+        (uint8 v, bytes32 r, bytes32 s) = _signPermit(pk, carol, 100 ether, deadline);
+
+        assertEq(stakedToken1.allowance(carol, address(chef)), 0);
+        vm.prank(carol);
+        chef.depositWithPermit(0, 100 ether, deadline, v, r, s);
+        assertEq(_staked(0, carol), 100 ether);
+    }
+
+    /// An attacker copies the signature from the mempool and submits permit() first.
+    /// Without try/catch our permit() call would revert (nonce used) and grief the deposit.
+    function test_DepositWithPermit_SurvivesFrontRun() public {
+        (address carol, uint256 pk) = makeAddrAndKey("carol");
+        stakedToken1.mint(carol, 100 ether);
+        chef.add(100, stakedToken1);
+
+        uint256 deadline = block.timestamp + 1 hours;
+        (uint8 v, bytes32 r, bytes32 s) = _signPermit(pk, carol, 100 ether, deadline);
+
+        vm.prank(bob); // front-runner
+        stakedToken1.permit(carol, address(chef), 100 ether, deadline, v, r, s);
+
+        vm.prank(carol);
+        chef.depositWithPermit(0, 100 ether, deadline, v, r, s);
+        assertEq(_staked(0, carol), 100 ether);
+    }
+
+    function test_DepositWithPermit_RevertsOnBadSignature() public {
+        (address carol,) = makeAddrAndKey("carol");
+        (, uint256 wrongKey) = makeAddrAndKey("mallory");
+        stakedToken1.mint(carol, 100 ether);
+        chef.add(100, stakedToken1);
+
+        uint256 deadline = block.timestamp + 1 hours;
+        (uint8 v, bytes32 r, bytes32 s) = _signPermit(wrongKey, carol, 100 ether, deadline);
+
+        vm.prank(carol);
+        vm.expectRevert(BeginnerChef.PermitFailed.selector);
+        chef.depositWithPermit(0, 100 ether, deadline, v, r, s);
+    }
+
+    // =====================================================================
+    // Fuzz
+    // =====================================================================
 
     function testFuzz_Deposit_Withdraw_ReturnsExactAmount(uint256 amount) public {
         amount = bound(amount, 1, 10_000 ether);
-        chef.add(100, stakedToken1); // pid 0
+        chef.add(100, stakedToken1);
 
         uint256 balBefore = stakedToken1.balanceOf(alice);
-        uint256 rewardBalBefore = rewardToken.balanceOf(alice);
-
         vm.startPrank(alice);
         chef.deposit(0, amount);
-        skip(0);
         chef.withdraw(0, amount);
         vm.stopPrank();
 
-        uint256 balAfter = stakedToken1.balanceOf(alice);
-        uint256 rewardBalAfter = rewardToken.balanceOf(alice);
-
-        assertEq(balAfter, balBefore);
-        assertEq(rewardBalAfter, rewardBalBefore);
+        assertEq(stakedToken1.balanceOf(alice), balBefore);
+        assertEq(rewardToken.balanceOf(alice), 0);
     }
 
-    function testFuzz_PendingRewards_NeverExceedsFunded(uint256 amount, uint256 timeElapsed) public {
+    function testFuzz_PendingRewards_NeverExceedsEmitted(uint256 amount, uint256 timeElapsed) public {
         amount = bound(amount, 1, 10_000 ether);
-        timeElapsed = bound(timeElapsed, 1, 1000 days);
+        timeElapsed = bound(timeElapsed, 1, 1000 days); // also crosses endTime
 
-        chef.add(100, stakedToken1); // pid 0
-
+        chef.add(100, stakedToken1);
         vm.prank(alice);
         chef.deposit(0, amount);
-
         skip(timeElapsed);
 
-        uint256 pending = chef.pendingRewards(0, alice);
-        
-        uint256 maxPossible = timeElapsed * REWARD_PER_SECOND;
-
-        assertLe(pending, maxPossible);
+        uint256 activeTime = timeElapsed < DURATION ? timeElapsed : DURATION;
+        assertLe(chef.pendingRewards(0, alice), activeTime * REWARD_PER_SECOND);
     }
 
-    function testFuzz_MultiPool_AllocSplit_HoldsForAnyRatio(uint256 allocA, uint256 allocB, uint256 stakeAmount, uint256 timeElapsed) public {
+    function testFuzz_MultiPool_AllocSplit_HoldsForAnyRatio(
+        uint256 allocA,
+        uint256 allocB,
+        uint256 stakeAmount,
+        uint256 timeElapsed
+    ) public {
         allocA = bound(allocA, 1, 10000);
         allocB = bound(allocB, 1, 10000);
         stakeAmount = bound(stakeAmount, 1, 10_000 ether);
-        timeElapsed = bound(timeElapsed, 1, 1000 days);
+        timeElapsed = bound(timeElapsed, 1, 300 days);
 
-        chef.add(allocA, stakedToken1); // pid 0
-        chef.add(allocB, stakedToken2); // pid 1
-
+        chef.add(allocA, stakedToken1);
+        chef.add(allocB, stakedToken2);
         vm.startPrank(alice);
         chef.deposit(0, stakeAmount);
         chef.deposit(1, stakeAmount);
         vm.stopPrank();
-
         skip(timeElapsed);
 
-        uint256 pendingA = chef.pendingRewards(0, alice);
-        uint256 pendingB = chef.pendingRewards(1, alice);
-        
-        uint256 left = pendingA * allocB;
-        uint256 right = pendingB * allocA;
-        
-        // 1e14 is 0.01% in standard representation, but assertApproxEqRel takes 1e18 as 100%
-        // So 1e14 = 0.01% tolerance.
-        assertApproxEqRel(left, right, 1e14);
+        uint256 left = chef.pendingRewards(0, alice) * allocB;
+        uint256 right = chef.pendingRewards(1, alice) * allocA;
+        assertApproxEqRel(left, right, 1e14); // 0.01%
     }
+
+    // =====================================================================
+    // Security
+    // =====================================================================
 
     function test_Reentrancy_BlocksMaliciousToken() public {
         MockMalicious maliciousToken = new MockMalicious("Malicious", "MAL");
         chef.add(100, maliciousToken);
-        uint256 pid = 0;
 
         maliciousToken.mint(alice, 1000 ether);
         vm.prank(alice);
         maliciousToken.approve(address(chef), type(uint256).max);
-
-        // configure malicious token to reenter deposit
-        maliciousToken.setChef(address(chef), pid, true);
+        maliciousToken.setChef(address(chef), 0, true); // re-enter deposit() from transferFrom
 
         vm.prank(alice);
-        vm.expectRevert(); // Should revert due to ReentrancyGuard
-        chef.deposit(pid, 100 ether);
+        vm.expectRevert(); // ReentrancyGuardReentrantCall
+        chef.deposit(0, 100 ether);
     }
 
-    function test_FeeOnTransfer_MismatchedAccounting() public {
-        MockFeeOnTransfer fotToken = new MockFeeOnTransfer("FOT", "FOT");
-        chef.add(100, fotToken);
-        uint256 pid = 0;
-
-        fotToken.mint(alice, 100 ether);
-        fotToken.mint(bob, 100 ether);
-        
+    /// v1: crediting `amount` instead of what arrived let Alice withdraw Bob's tokens.
+    /// v2: deposits credit the measured balance increase, so every user can always exit.
+    function test_FeeOnTransfer_CreditsActualReceived() public {
+        MockFeeOnTransfer fot = new MockFeeOnTransfer("FOT", "FOT"); // burns 10% on every transfer
+        chef.add(100, fot);
+        fot.mint(alice, 100 ether);
+        fot.mint(bob, 100 ether);
         vm.prank(alice);
-        fotToken.approve(address(chef), type(uint256).max);
-
+        fot.approve(address(chef), type(uint256).max);
         vm.prank(bob);
-        fotToken.approve(address(chef), type(uint256).max);
+        fot.approve(address(chef), type(uint256).max);
 
-        // Alice deposits 100 ether. FOT token burns 10%, contract receives 90 ether.
         vm.prank(alice);
-        chef.deposit(pid, 100 ether);
-
-        // Alice's stakedAmount is 100, but contract only received 90.
-        (uint256 stakedAmountAlice, ) = chef.userInfo(pid, alice);
-        assertEq(stakedAmountAlice, 100 ether);
-        assertEq(fotToken.balanceOf(address(chef)), 90 ether);
-
-        // Bob deposits 100 ether, contract receives another 90 ether.
-        // Total contract balance = 180 ether.
+        chef.deposit(0, 100 ether);
         vm.prank(bob);
-        chef.deposit(pid, 100 ether);
+        chef.deposit(0, 100 ether);
 
-        // Alice withdraws 100 ether (which she is credited for).
-        // Since contract has 180 ether, this succeeds, stealing Bob's tokens!
+        assertEq(_staked(0, alice), 90 ether, "credited what arrived");
+        assertEq(_staked(0, bob), 90 ether);
+        assertEq(_totalStaked(0), fot.balanceOf(address(chef)), "books match balance");
+
         vm.prank(alice);
-        chef.withdraw(pid, 100 ether);
-
-        // Bob is now left with only 80 ether in the contract, despite staking 100.
-        assertEq(fotToken.balanceOf(address(chef)), 80 ether);
-
-        // Bob tries to withdraw his 100 ether, but contract only has 80.
-        // Reverts due to ERC20 insufficient balance.
+        chef.withdraw(0, 90 ether);
         vm.prank(bob);
-        vm.expectRevert();
-        chef.withdraw(pid, 100 ether);
+        chef.withdraw(0, 90 ether); // reverted in v1
+        assertEq(fot.balanceOf(address(chef)), 0);
     }
 
-    function test_DonationAttack_DilutesRewards() public {
+    /// v1: a direct transfer inflated balanceOf (the reward denominator) and cut Bob's rewards 10x.
+    /// v2: the denominator is totalStaked, which only deposit/withdraw change.
+    function test_DonationAttack_NoLongerDilutes() public {
         chef.add(100, stakedToken1);
-        uint256 pid = 0;
-
-        // Bob deposits 100 normally
         vm.prank(bob);
-        chef.deposit(pid, 100 ether);
+        chef.deposit(0, 100 ether);
 
-        // Alice (attacker) donates 900 ether directly to the contract (bypassing deposit)
         vm.prank(alice);
-        stakedToken1.transfer(address(chef), 900 ether);
+        stakedToken1.transfer(address(chef), 900 ether); // donation
 
-        // Fast forward 10 seconds.
-        // In 10 seconds, 100 ether rewards are accrued to this pool.
         skip(10);
-        
-        // Because Alice donated 900 ether, the pool's token balance is 1000 ether.
-        // The accRewardPerToken formula uses token balance as the denominator.
-        // So the reward rate is diluted 10x!
-        uint256 bobPending = chef.pendingRewards(pid, bob);
-        
-        // Bob gets only 10 ether (100 * 100 / 1000) instead of the 100 ether he deserves.
-        assertEq(bobPending, 10 ether);
+        assertEq(chef.pendingRewards(0, bob), 100 ether, "full rewards despite donation");
+        assertEq(_totalStaked(0), 100 ether);
     }
 
     function test_RoundingPrecisionDust() public {
         chef.add(100, stakedToken1);
-        uint256 pid = 0;
-
-        // Mint a lot of tokens to Bob to inflate lpSupply
         stakedToken1.mint(bob, 10_000_000 ether);
         vm.prank(bob);
-        stakedToken1.approve(address(chef), type(uint256).max);
-
-        // Bob deposits a massive amount
-        vm.prank(bob);
-        chef.deposit(pid, 10_000_000 ether);
-
-        // Alice stakes just 1 wei
+        chef.deposit(0, 10_000_000 ether);
         vm.prank(alice);
-        chef.deposit(pid, 1);
+        chef.deposit(0, 1); // 1 wei
 
-        // Fast forward 10 seconds (100 ether reward)
         skip(10);
-        
-        // Because Alice's stake is so tiny compared to lpSupply, her reward rounds down to 0 safely.
-        uint256 alicePending = chef.pendingRewards(pid, alice);
-        assertEq(alicePending, 0);
+        assertEq(chef.pendingRewards(0, alice), 0, "rounds down safely, no revert");
+    }
+
+    /// With 1e12 precision (v1), a pool of 1e9 tokens updated every second at 1e12 wei/s gets
+    /// accRewardPerShare += 1e12 * 1e12 / 1e27 = 0: the WHOLE reward is lost, not just dust.
+    /// With 1e18 the increment is 1000 and the rewards survive.
+    function test_Precision_LargePoolSmallRewardStillAccrues() public {
+        BeginnerChef slowChef = new BeginnerChef(rewardToken, 1e12, endTime);
+        rewardToken.mint(address(slowChef), 1 ether);
+        slowChef.add(100, stakedToken1);
+
+        stakedToken1.mint(alice, 1_000_000_000 ether);
+        vm.startPrank(alice);
+        stakedToken1.approve(address(slowChef), type(uint256).max);
+        slowChef.deposit(0, 1_000_000_000 ether);
+        vm.stopPrank();
+
+        for (uint256 i = 0; i < 10; i++) {
+            skip(1);
+            slowChef.updatePool(0);
+        }
+        assertEq(slowChef.pendingRewards(0, alice), 10 * 1e12);
+    }
+
+    // =====================================================================
+    // Regression: zero total allocation & reward shortfall (Step 1 fixes)
+    // =====================================================================
+
+    function test_ZeroTotalAlloc_DoesNotBrickPool() public {
+        chef.add(100, stakedToken1);
+        vm.prank(alice);
+        chef.deposit(0, 100 ether);
+
+        skip(10);
+        chef.set(0, 0);
+        assertEq(chef.totalAllocPoint(), 0);
+
+        skip(10);
+        assertEq(chef.pendingRewards(0, alice), 100 ether);
+
+        vm.prank(bob);
+        chef.deposit(0, 50 ether);
+
+        vm.prank(alice);
+        chef.withdraw(0, 100 ether);
+        assertEq(rewardToken.balanceOf(alice), 100 ether);
+    }
+
+    function test_Underfunded_PaysPartialThenRemainderAfterRefund() public {
+        BeginnerChef poorChef = new BeginnerChef(rewardToken, REWARD_PER_SECOND, endTime);
+        rewardToken.mint(address(poorChef), 50 ether);
+        poorChef.add(100, stakedToken1);
+
+        vm.startPrank(alice);
+        stakedToken1.approve(address(poorChef), type(uint256).max);
+        poorChef.deposit(0, 100 ether);
+        vm.stopPrank();
+
+        skip(10); // 100 owed, 50 available
+
+        uint256 stakeBefore = stakedToken1.balanceOf(alice);
+        vm.prank(alice);
+        poorChef.withdraw(0, 100 ether);
+
+        assertEq(stakedToken1.balanceOf(alice) - stakeBefore, 100 ether, "principal returned");
+        assertEq(rewardToken.balanceOf(alice), 50 ether, "paid what was available");
+        (,, uint256 unpaid,,,) = poorChef.userInfo(0, alice);
+        assertEq(unpaid, 50 ether, "shortfall recorded");
+        assertEq(poorChef.pendingRewards(0, alice), 50 ether);
+
+        rewardToken.mint(address(poorChef), 1_000 ether);
+        vm.prank(alice);
+        poorChef.harvest(0);
+
+        assertEq(rewardToken.balanceOf(alice), 100 ether, "remainder paid after refund");
+        (,, unpaid,,,) = poorChef.userInfo(0, alice);
+        assertEq(unpaid, 0);
+    }
+
+    function test_EmergencyWithdraw_ClearsUnpaidRewards() public {
+        BeginnerChef poorChef = new BeginnerChef(rewardToken, REWARD_PER_SECOND, endTime);
+        poorChef.add(100, stakedToken1); // 0 rewards funded
+
+        vm.startPrank(alice);
+        stakedToken1.approve(address(poorChef), type(uint256).max);
+        poorChef.deposit(0, 100 ether);
+        skip(10);
+        poorChef.harvest(0); // nothing available → 100 recorded as unpaid
+        vm.stopPrank();
+
+        (,, uint256 unpaid,,,) = poorChef.userInfo(0, alice);
+        assertEq(unpaid, 100 ether);
+
+        vm.prank(alice);
+        poorChef.emergencyWithdraw(0);
+        (,, unpaid,,,) = poorChef.userInfo(0, alice);
+        assertEq(unpaid, 0);
+        assertEq(poorChef.pendingRewards(0, alice), 0);
+    }
+
+    // =====================================================================
+    // Lock / boost (v2.1)
+    // =====================================================================
+
+    function _lock(uint256 pid, address user) internal view returns (uint256 shares, uint256 tier, uint256 lockEnd) {
+        (,,, shares, tier, lockEnd) = chef.userInfo(pid, user);
+    }
+
+    function test_LockTiers_View() public view {
+        (uint256[3] memory durations, uint256[3] memory boosts) = chef.lockTiers();
+        assertEq(durations[0], 0);
+        assertEq(durations[1], 30 days);
+        assertEq(durations[2], 90 days);
+        assertEq(boosts[0], 10_000);
+        assertEq(boosts[1], 12_500);
+        assertEq(boosts[2], 15_000);
+    }
+
+    function test_Lock_BoostedShareOfRewards() public {
+        chef.add(100, stakedToken1);
+        vm.prank(alice);
+        chef.deposit(0, 100 ether); // 100 shares
+        vm.prank(bob);
+        chef.depositLocked(0, 100 ether, 2); // 150 shares
+
+        skip(100); // 1000 RWD emitted: split 100:150
+        assertEq(chef.pendingRewards(0, alice), 400 ether);
+        assertEq(chef.pendingRewards(0, bob), 600 ether);
+        assertEq(_totalStaked(0), 200 ether, "principal unaffected by boost");
+    }
+
+    function test_Lock_WithdrawRevertsWhileLocked_HarvestStillWorks() public {
+        chef.add(100, stakedToken1);
+        vm.prank(alice);
+        chef.depositLocked(0, 100 ether, 1);
+        (,, uint256 lockEnd) = _lock(0, alice);
+        assertEq(lockEnd, block.timestamp + 30 days);
+
+        skip(10);
+        vm.expectRevert(abi.encodeWithSelector(BeginnerChef.StillLocked.selector, lockEnd));
+        vm.prank(alice);
+        chef.withdraw(0, 1);
+
+        vm.prank(alice);
+        chef.withdraw(0, 0); // amount 0 = harvest, allowed
+        assertEq(rewardToken.balanceOf(alice), 100 ether);
+    }
+
+    function test_Lock_WithdrawAfterExpiry_DropsBoost() public {
+        chef.add(100, stakedToken1);
+        vm.prank(alice);
+        chef.depositLocked(0, 100 ether, 1);
+        skip(30 days);
+
+        vm.prank(alice);
+        chef.withdraw(0, 40 ether);
+        (uint256 shares, uint256 tier,) = _lock(0, alice);
+        assertEq(shares, 60 ether, "back to 1.0x");
+        assertEq(tier, 0);
+        assertEq(_staked(0, alice), 60 ether);
+    }
+
+    function test_Lock_CannotDowngradeWhileLocked() public {
+        chef.add(100, stakedToken1);
+        vm.startPrank(alice);
+        chef.depositLocked(0, 100 ether, 2);
+        vm.expectRevert(BeginnerChef.LockDowngrade.selector);
+        chef.depositLocked(0, 0, 1);
+        vm.expectRevert(BeginnerChef.LockDowngrade.selector);
+        chef.depositLocked(0, 0, 0);
+
+        skip(90 days); // expired: any tier is fine again
+        chef.depositLocked(0, 0, 1);
+        vm.stopPrank();
+        (, uint256 tier,) = _lock(0, alice);
+        assertEq(tier, 1);
+    }
+
+    function test_Lock_UpgradeAndRelockRestartTheClock() public {
+        chef.add(100, stakedToken1);
+        vm.startPrank(alice);
+        chef.depositLocked(0, 100 ether, 1);
+        skip(20 days);
+        chef.depositLocked(0, 0, 2); // upgrade: full 90 days from now
+        vm.stopPrank();
+
+        (uint256 shares, uint256 tier, uint256 lockEnd) = _lock(0, alice);
+        assertEq(tier, 2);
+        assertEq(shares, 150 ether);
+        assertEq(lockEnd, block.timestamp + 90 days);
+    }
+
+    /// Without this, a user could lock 1 wei for 90 days and top up a fortune right before expiry.
+    function test_Lock_TopUpWhileLockedRestartsLock() public {
+        chef.add(100, stakedToken1);
+        vm.startPrank(alice);
+        chef.depositLocked(0, 1, 2);
+        skip(89 days);
+        chef.deposit(0, 1_000 ether);
+        vm.stopPrank();
+
+        (uint256 shares,, uint256 lockEnd) = _lock(0, alice);
+        assertEq(lockEnd, block.timestamp + 90 days, "top-up locked for the full term");
+        assertEq(shares, (uint256(1_000 ether + 1) * 15_000) / 10_000);
+    }
+
+    function test_Lock_InvalidTierReverts() public {
+        chef.add(100, stakedToken1);
+        vm.expectRevert(BeginnerChef.InvalidLockTier.selector);
+        vm.prank(alice);
+        chef.depositLocked(0, 100 ether, 3);
+    }
+
+    function test_Kick_DropsExpiredBoost_KeepsEarnedRewards() public {
+        chef.add(100, stakedToken1);
+        vm.prank(alice);
+        chef.depositLocked(0, 100 ether, 1); // 125 shares
+        vm.prank(bob);
+        chef.deposit(0, 100 ether); // 100 shares
+
+        // Not expired yet: kick is a no-op.
+        skip(1 days);
+        chef.kick(0, alice);
+        (uint256 shares,,) = _lock(0, alice);
+        assertEq(shares, 125 ether);
+
+        skip(30 days); // expired, but alice hasn't touched the pool: still boosted
+        uint256 pendingBefore = chef.pendingRewards(0, alice);
+
+        vm.prank(bob);
+        chef.kick(0, alice);
+        (shares,,) = _lock(0, alice);
+        assertEq(shares, 100 ether, "boost removed");
+        assertEq(chef.pendingRewards(0, alice), pendingBefore, "earned rewards kept");
+        assertEq(rewardToken.balanceOf(alice), 0, "kick pays nothing out");
+        assertEq(rewardToken.balanceOf(bob), 0, "kicker gets nothing");
+
+        uint256 bobBefore = chef.pendingRewards(0, bob);
+        skip(100); // 1000 RWD, now split 50/50
+        assertApproxEqAbs(chef.pendingRewards(0, alice) - pendingBefore, 500 ether, 1);
+        assertApproxEqAbs(chef.pendingRewards(0, bob) - bobBefore, 500 ether, 1);
+    }
+
+    function test_EmergencyWithdraw_WorksWhileLocked() public {
+        chef.add(100, stakedToken1);
+        vm.prank(alice);
+        chef.depositLocked(0, 100 ether, 2);
+        skip(1 days);
+
+        uint256 before = stakedToken1.balanceOf(alice);
+        vm.prank(alice);
+        chef.emergencyWithdraw(0);
+
+        assertEq(stakedToken1.balanceOf(alice) - before, 100 ether);
+        (uint256 shares, uint256 tier, uint256 lockEnd) = _lock(0, alice);
+        assertEq(shares + tier + lockEnd, 0, "lock cleared");
+        (,,,,, uint256 totalShares) = chef.poolInfo(0);
+        assertEq(totalShares, 0);
+        assertEq(rewardToken.balanceOf(alice), 0, "rewards forfeited");
+    }
+
+    /// Whatever the mix of tiers, the pool's emission is split by shares and nothing extra is created.
+    function testFuzz_Lock_SplitNeverExceedsEmission(uint256 a, uint256 b, uint8 tierA, uint8 tierB, uint32 dt) public {
+        a = bound(a, 1 ether, 10_000 ether);
+        b = bound(b, 1 ether, 10_000 ether);
+        uint256 elapsed = bound(dt, 1, 30 days);
+        chef.add(100, stakedToken1);
+
+        vm.prank(alice);
+        chef.depositLocked(0, a, tierA % 3);
+        vm.prank(bob);
+        chef.depositLocked(0, b, tierB % 3);
+        skip(elapsed);
+
+        uint256 total = chef.pendingRewards(0, alice) + chef.pendingRewards(0, bob);
+        uint256 emitted = elapsed * REWARD_PER_SECOND;
+        assertLe(total, emitted);
+        // Flooring accrued * 1e18 / totalShares loses < totalShares / 1e18 wei, plus 1 per user.
+        (,,,,, uint256 totalShares) = chef.poolInfo(0);
+        assertApproxEqAbs(total, emitted, totalShares / 1e18 + 2, "rounding dust only");
+    }
+
+    function test_Constructor_RevertsOnZeroRewardToken() public {
+        vm.expectRevert(BeginnerChef.ZeroAddress.selector);
+        new BeginnerChef(IERC20(address(0)), REWARD_PER_SECOND, endTime);
+    }
+
+    function test_PublicViewsAndMassUpdate() public {
+        assertEq(chef.poolLength(), 0);
+        chef.add(100, stakedToken1);
+        chef.add(100, stakedToken2);
+        assertEq(chef.poolLength(), 2);
+
+        (uint256 duration, uint256 boost) = chef.lockTier(1);
+        assertEq(duration, 30 days);
+        assertEq(boost, 12_500);
+        vm.expectRevert(BeginnerChef.InvalidLockTier.selector);
+        chef.lockTier(3);
+
+        vm.prank(alice);
+        chef.deposit(0, 100 ether);
+        skip(10);
+        chef.massUpdatePools(); // anyone may call it
+        (,, uint256 lastRewardTime, uint256 acc,,) = chef.poolInfo(0);
+        assertEq(lastRewardTime, block.timestamp);
+        assertEq(acc, (50 ether * 1e18) / 100 ether); // 10 s × 10 RWD/s × 50% split / 100 shares
     }
 }

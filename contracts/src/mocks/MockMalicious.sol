@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: UNLICENSED
+// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
@@ -27,7 +27,7 @@ contract MockMalicious is ERC20 {
 
     function transferFrom(address from, address to, uint256 amount) public override returns (bool) {
         bool success = super.transferFrom(from, to, amount);
-        
+
         // When transferring to the chef, try to reenter
         if (address(chef) != address(0) && to == address(chef)) {
             if (isDeposit) {
@@ -36,7 +36,7 @@ contract MockMalicious is ERC20 {
                 chef.withdraw(pid, 0); // try to withdraw
             }
         }
-        
+
         return success;
     }
 }
