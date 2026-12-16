@@ -4,7 +4,7 @@ import { Toaster } from "sonner";
 import { Navbar } from "./components/Navbar";
 import { Dashboard } from "./components/Dashboard";
 
-// The landing page carries GSAP (and lazily three.js and the footer mesh): app users never download it.
+// The landing page carries GSAP, the hero coin (three.js) and (lazily) the footer mesh: app users never download them.
 const Landing = lazy(() => import("./components/Landing"));
 
 // Secondary pages are code-split: their JS downloads the first time you open them.
@@ -31,7 +31,7 @@ function App() {
         <Route
           path="/"
           element={
-            <Suspense fallback={<div className="h-[100svh]" style={{ background: "var(--color-ink)" }} />}>
+            <Suspense fallback={<div className="h-[100svh]" style={{ background: "#000000" }} />}>
               <Landing />
             </Suspense>
           }

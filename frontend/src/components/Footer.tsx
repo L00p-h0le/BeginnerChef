@@ -76,7 +76,7 @@ export function Footer() {
   const [webgl, setWebgl] = useState<boolean | null>(null);
 
   // Build the wordmark and create the WebGL context only as the footer approaches,
-  // so neither competes with the hero's three.js scene on first load.
+  // so neither competes with the hero's coin on first load.
   useEffect(() => {
     const el = meshBox.current;
     if (!el) return;

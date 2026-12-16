@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { formatUnits } from "viem";
 import gsap from "gsap";
@@ -9,8 +9,7 @@ import { formatApr, formatUsd } from "../utils/apr";
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 
-// three.js is ~600 KB: load it in its own chunk, only for the landing page, after first paint.
-const TokenShader = lazy(() => import("./TokenShader").then((m) => ({ default: m.TokenShader })));
+import type { HeroToken } from "./hero/ThreeCoin";
 
 const REPO_URL = "https://github.com/L00p-h0le/BeginnerChef";
 const MOTION_OK = "(prefers-reduced-motion: no-preference)";
@@ -48,9 +47,44 @@ const SAMPLE_ACTIVITY = [
 
 const mono = { fontFamily: "var(--font-mono)" } as const;
 
+const HERO_BG = "#000000";
+
+// three.js is the biggest dependency on the site, so the coin loads in its own chunk after the copy.
+const ThreeCoin = lazy(() => import("./hero/ThreeCoin"));
+
+// Hero coin switcher (order shown left to right).
+const HERO_TOKENS: { id: HeroToken; name: string }[] = [
+  { id: "ETH", name: "Ethereum" },
+  { id: "SOL", name: "Solana" },
+  { id: "BTC", name: "Bitcoin" },
+  { id: "USDC", name: "USD Coin" },
+];
+
 export function LandingPage() {
   const navigate = useNavigate();
   const root = useRef<HTMLDivElement>(null);
+  const coinLayer = useRef<HTMLDivElement>(null);
+  const [token, setToken] = useState<HeroToken>("ETH");
+
+  // Swap the coin behind a short fade (instant with reduced motion).
+  const showToken = (next: HeroToken) => {
+    if (next === token) return;
+    const layer = coinLayer.current;
+    if (!layer || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setToken(next);
+      return;
+    }
+    gsap.killTweensOf(layer);
+    gsap.to(layer, {
+      autoAlpha: 0,
+      duration: 0.12,
+      ease: "power1.in",
+      onComplete: () => {
+        setToken(next);
+        gsap.to(layer, { autoAlpha: 1, duration: 0.25, ease: "power1.out" });
+      },
+    });
+  };
   const { globalTvlUsd, rewardPerSecond, pools, isLoading } = useProtocolData();
   const bestApr = pools.reduce<number | null>((m, p) => (p.apr !== null && (m === null || p.apr > m) ? p.apr : m), null);
   const emission = Number(formatUnits(rewardPerSecond, 18));
@@ -291,17 +325,17 @@ export function LandingPage() {
       <section
         data-hero
         className="relative h-[100svh] min-h-[600px] w-full overflow-hidden"
-        style={{ background: "var(--color-ink)" }}
+        style={{ background: HERO_BG }}
       >
-        <div className="absolute inset-0">
+        <div ref={coinLayer} className="absolute inset-0">
           <Suspense fallback={null}>
-            <TokenShader controlsPosition="bottom-right" />
+            <ThreeCoin token={token} />
           </Suspense>
         </div>
         <div
           className="absolute inset-0 pointer-events-none"
           aria-hidden="true"
-          style={{ background: "linear-gradient(to top, rgba(28,28,28,0.85) 0%, rgba(28,28,28,0.25) 30%, transparent 50%)" }}
+          style={{ background: "linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.25) 30%, transparent 50%)" }}
         />
 
         {/* pointer-events-none lets drags pass through to the coin; the CTAs opt back in. */}
@@ -335,6 +369,27 @@ export function LandingPage() {
               View source
             </a>
           </div>
+        </div>
+
+        {/* Coin switcher */}
+        <div
+          role="radiogroup"
+          aria-label="Token shown in the hero"
+          className="token-switch absolute right-6 bottom-6 sm:right-8 sm:bottom-8 flex gap-1 p-1"
+        >
+          {HERO_TOKENS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="radio"
+              aria-checked={token === t.id}
+              aria-label={`Show ${t.name}`}
+              onClick={() => showToken(t.id)}
+              className="token-switch-btn px-3.5 sm:px-4 py-1.5 text-xs"
+            >
+              {t.id}
+            </button>
+          ))}
         </div>
       </section>
 
