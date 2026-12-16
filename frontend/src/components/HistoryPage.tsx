@@ -41,7 +41,7 @@ export function HistoryPage() {
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="scanline-title text-4xl sm:text-5xl md:text-6xl mb-3">History</h1>
+          <h1 className="page-title text-4xl sm:text-5xl md:text-6xl mb-3">History</h1>
           <p className="text-lg font-bold" style={{ color: "#000000" }}>
             {data?.source === "subgraph"
               ? "On-chain staking activity, indexed by The Graph."

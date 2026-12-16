@@ -93,7 +93,7 @@ export function AdminPanel() {
   return (
     <div>
       <div className="mb-8">
-        <h1 className="scanline-title text-4xl md:text-5xl mb-3">Admin Panel</h1>
+        <h1 className="page-title text-4xl md:text-5xl mb-3">Admin Panel</h1>
         <p className="text-lg font-bold" style={{ color: "#000000" }}>
           Manage staking pools and reward allocations.
         </p>

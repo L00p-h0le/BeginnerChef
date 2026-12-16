@@ -100,9 +100,9 @@ function LockSelector(props: { tier: number; minTier: number; onChange: (t: numb
               title={disabled ? "You can't shorten an active lock" : undefined}
               style={{
                 borderRadius: "8px",
-                border: `1px solid ${active ? "var(--color-accent-green-text)" : "var(--color-surface-border)"}`,
-                background: active ? "var(--color-accent-green)" : "var(--color-surface-high)",
-                color: active ? "var(--color-accent-green-text)" : "var(--color-text-primary)",
+                border: `1px solid ${active ? "var(--color-accent)" : "var(--color-surface-border)"}`,
+                background: active ? "var(--color-accent-soft)" : "var(--color-surface-high)",
+                color: active ? "var(--color-accent)" : "var(--color-text-primary)",
               }}
             >
               <span className="font-semibold">{t.label}</span>
@@ -131,7 +131,7 @@ export function PoolCard({ pool }: { pool: PoolData }) {
         <div className="flex items-center gap-3 min-w-0">
           <TokenIcon symbol={pool.symbol} className="w-10 h-10 shrink-0" />
           <div className="min-w-0">
-            <h3 className="text-lg" style={{ fontFamily: "var(--font-display)", color: "var(--color-text-primary)" }}>
+            <h3 className="text-lg font-semibold tracking-tight" style={{ color: "var(--color-text-primary)" }}>
               {pool.symbol} Pool
             </h3>
             <p className="text-xs" style={{ color: "var(--color-text-muted)" }}>

@@ -33,7 +33,7 @@ export function Dashboard() {
       {/* Header & Stats */}
       <div ref={setRef(0)} className="scroll-entry mb-10 flex flex-col gap-6">
         <div>
-          <h1 className="scanline-title text-4xl sm:text-5xl md:text-6xl mb-3">Active Pools</h1>
+          <h1 className="page-title text-4xl sm:text-5xl md:text-6xl mb-3">Active Pools</h1>
           <p className="text-lg font-bold" style={{ color: "#000000" }}>
             Stake tokens to earn RWD rewards in real time.
           </p>

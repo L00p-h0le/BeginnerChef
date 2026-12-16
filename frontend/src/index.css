@@ -3,8 +3,14 @@
 @theme {
   /* ── Minimalist Design System: BeginnerChef ── */
 
-  /* Primary (Charcoal) */
-  --color-primary: #111111;
+  /* Brand palette: ink, beige, and one electric-blue accent */
+  --color-ink: #1c1c1c;
+  --color-beige: #f3f0e7;
+  --color-accent: #3a1fff;
+  --color-accent-soft: rgba(58, 31, 255, 0.08);
+
+  /* Primary (Ink) */
+  --color-primary: #1c1c1c;
   --color-primary-hover: #333333;
   --color-primary-dim: #555555;
   --color-primary-glow: rgba(17, 17, 17, 0.06);
@@ -29,19 +35,18 @@
   --color-accent-red-text: #9F2F2D;
 
   /* Surfaces (Warm Monochrome) */
-  --color-bg: #F7F6F3;
+  --color-bg: #f3f0e7;
   --color-surface: #FFFFFF;
-  --color-surface-high: #F9F9F8;
-  --color-surface-hover: #F4F3F0;
-  --color-surface-border: #EAEAEA;
+  --color-surface-high: #f8f6f0;
+  --color-surface-hover: #efebe0;
+  --color-surface-border: #e4dfd2;
 
   /* Text */
-  --color-text-primary: #2F3437;
+  --color-text-primary: #1c1c1c;
   --color-text-secondary: #555555;
   --color-text-muted: #787774;
 
   /* Typography */
-  --font-display: 'Instrument Serif', serif;
   --font-body: 'Switzer', 'Helvetica Neue', sans-serif;
   --font-mono: 'Geist Mono', 'SF Mono', 'JetBrains Mono', monospace;
 }
@@ -212,10 +217,26 @@ body {
 }
 
 .nav-link.active {
-  color: var(--color-text-primary);
+  color: var(--color-accent);
   font-weight: 600;
-  border-color: var(--color-surface-border);
-  background: var(--color-surface);
+  background: var(--color-accent-soft);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.nav-link.active::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--color-accent);
+}
+
+/* Keyboard focus uses the accent everywhere on light surfaces. */
+:where(a, button, input, [role="radio"]):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 
 /* ── Tabular numbers for financial data ── */
@@ -265,34 +286,19 @@ input[type=number] {
   -moz-appearance: textfield;
 }
 
-/* ── Scanline Title (Brutalist style) ── */
-.scanline-title {
-  font-family: var(--font-body), sans-serif;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: -0.02em;
-  line-height: 1.05;
-  background: repeating-linear-gradient(0deg,
-      #111111,
-      #111111 3.5px,
-      var(--color-bg) 3.5px,
-      var(--color-bg) 5px);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
+/* ── Page title: same type as the landing page headings ── */
+.page-title {
+  font-family: var(--font-body);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.04;
+  color: var(--color-ink);
 }
 
 /* Stat Summary Card Shadow */
 .stat-card {
   background-color: #ffffff !important;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05) !important;
-}
-
-/* Footer solid background */
-footer {
-  background-color: #ffffff !important;
-  border-top: 1px solid #e5e5e5;
 }
 
 /* ── Feature Card ── */
@@ -356,3 +362,83 @@ footer {
   font-size: 0.75rem;
   color: var(--color-error);
 }
+
+/* ── Split navbar: each group floats in its own pill ── */
+.nav-pill {
+  pointer-events: auto; /* the header row itself lets clicks through between pills */
+  background: #ffffff;
+  border: 1px solid #e5e5e5;
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+
+/* ── Landing hero (dark) ── */
+.hero-btn-primary {
+  font-family: var(--font-body);
+  background: #ffffff;
+  color: var(--color-ink);
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  transition: transform 150ms ease, background 150ms ease;
+}
+.hero-btn-primary:hover { background: var(--color-beige); }
+.hero-btn-primary:active { transform: scale(0.98); }
+
+.hero-btn-ghost {
+  font-family: var(--font-body);
+  color: #ffffff;
+  background: #2a2a2a;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+.hero-btn-ghost:hover {
+  background: #333333;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* On dark sections the blue is too low-contrast for a focus ring: use beige. */
+.hero-btn-primary:focus-visible,
+.hero-btn-ghost:focus-visible,
+.footer-link:focus-visible {
+  outline: 2px solid var(--color-beige);
+  outline-offset: 3px;
+}
+
+/* ── Feature pages ── */
+.feature-page {
+  background: var(--color-bg);
+}
+/* Stacked "sheets" only where a full page fits on screen; otherwise pages flow normally. */
+@media (min-width: 768px) and (min-height: 640px) {
+  .feature-page {
+    position: sticky;
+    top: 0;
+    height: 100svh;
+    border-top: 1px solid var(--color-surface-border);
+    border-radius: 28px 28px 0 0;
+    box-shadow: 0 -12px 40px rgba(28, 28, 28, 0.06);
+  }
+}
+
+.feature-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--color-ink);
+  transition: background 200ms ease, border-color 200ms ease, transform 200ms ease;
+}
+.feature-dot[data-active] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  transform: scale(1.25);
+}
+
+/* ── Footer (dark) ── */
+.footer-link {
+  color: rgba(243, 240, 231, 0.85);
+  transition: color 150ms ease;
+}
+.footer-link:hover { color: #ffffff; }

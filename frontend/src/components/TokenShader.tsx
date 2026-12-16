@@ -51,7 +51,18 @@ const TOKEN_CONFIGS: Record<TokenType, TokenConfig> = {
     }
 };
 
-export const TokenShader: React.FC = () => {
+interface TokenShaderProps {
+    /** Where the ETH/SOL/BTC/USDC switcher sits. Bottom-right keeps it clear of hero text on the left. */
+    controlsPosition?: 'bottom-center' | 'bottom-right';
+}
+
+// The camera distance that frames the coin on a landscape canvas.
+const BASE_CAMERA_Z = 7.5;
+
+/** Pull the camera back on portrait canvases so the coin's full width stays in frame. */
+const cameraZFor = (aspect: number) => BASE_CAMERA_Z * Math.max(1, 0.85 / aspect);
+
+export const TokenShader: React.FC<TokenShaderProps> = ({ controlsPosition = 'bottom-center' }) => {
     const mountRef = useRef<HTMLDivElement | null>(null);
     const [activeToken, setActiveToken] = useState<TokenType>('ETH');
 
@@ -65,7 +76,7 @@ export const TokenShader: React.FC = () => {
         // Scene & Camera
         const scene = new THREE.Scene();
         const camera = new THREE.PerspectiveCamera(38, container.clientWidth / container.clientHeight, 0.1, 100);
-        camera.position.set(0, 0, 7.5);
+        camera.position.set(0, 0, cameraZFor(camera.aspect));
 
         // Renderer
         const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -179,20 +190,23 @@ export const TokenShader: React.FC = () => {
 
         animate();
 
-        // Resize Handler
+        // Follow the container (not just the window), so a full-bleed canvas tracks layout changes.
         const handleResize = () => {
-            if (!container) return;
-            camera.aspect = container.clientWidth / container.clientHeight;
+            const { clientWidth: w, clientHeight: h } = container;
+            if (!w || !h) return;
+            camera.aspect = w / h;
+            camera.position.setLength(cameraZFor(camera.aspect));
             camera.updateProjectionMatrix();
-            renderer.setSize(container.clientWidth, container.clientHeight);
+            renderer.setSize(w, h);
         };
 
-        window.addEventListener('resize', handleResize);
+        const resizeObserver = new ResizeObserver(handleResize);
+        resizeObserver.observe(container);
 
         // Cleanup phase
         return () => {
             cancelAnimationFrame(animationFrameId);
-            window.removeEventListener('resize', handleResize);
+            resizeObserver.disconnect();
             controls.dispose();
             geometry.dispose();
             renderer.dispose();
@@ -268,9 +282,9 @@ export const TokenShader: React.FC = () => {
             <div
                 style={{
                     position: 'absolute',
-                    bottom: '0px',
-                    left: '50%',
-                    transform: 'translateX(-50%)',
+                    ...(controlsPosition === 'bottom-right'
+                        ? { bottom: '28px', right: '28px' }
+                        : { bottom: '0px', left: '50%', transform: 'translateX(-50%)' }),
                     display: 'flex',
                     gap: '6px',
                     background: 'rgba(255, 255, 255, 0.75)',
@@ -289,7 +303,7 @@ export const TokenShader: React.FC = () => {
                         style={{
                             background: activeToken === token ? '#ffffff' : 'transparent',
                             border: 'none',
-                            color: activeToken === token ? '#111111' : '#666666',
+                            color: activeToken === token ? '#1c1c1c' : '#666666',
                             padding: '6px 16px',
                             borderRadius: '20px',
                             fontWeight: activeToken === token ? 600 : 500,

@@ -1,4 +1,4 @@
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import { useConnection } from "wagmi";
 import { useProtocolData } from "../hooks/useProtocolData";
 import { formatToken } from "../utils/apr";
@@ -18,45 +18,44 @@ export function Navbar() {
   // The admin link only appears for the contract owner (the page itself also checks).
   const items = isOwner ? [...BASE_ITEMS, { to: "/admin", label: "Admin" }] : BASE_ITEMS;
   const onRightChain = !isConnected || chainId === CHAIN.id;
+  const isLanding = useLocation().pathname === "/";
 
   return (
     <>
-      {/* ── Desktop Navbar ── */}
-      <nav
-        className="navbar mx-4 mt-4 px-4 sm:px-6 py-3.5 flex justify-between items-center sticky top-4 z-50 relative"
-        style={{
-          background: "#ffffff",
-          border: "1px solid #e5e5e5",
-          borderRadius: "12px",
-          boxShadow: "0 2px 8px rgba(0, 0, 0, 0.04)",
-        }}
+      {/* Three floating pills: logo · pages · network & wallet. Over the landing hero the bar is fixed
+          (the hero sits underneath it); elsewhere it sticks to the top of the page. */}
+      <header
+        className={`${isLanding ? "fixed" : "sticky"} top-0 inset-x-0 z-50 px-4 pt-4 flex items-center justify-between gap-3 pointer-events-none`}
       >
-        <NavLink to="/" className="flex items-center shrink-0">
+        <NavLink to="/" className="nav-pill px-4 sm:px-5 py-2.5 flex items-center shrink-0">
           <span
             className="text-lg font-bold tracking-tight"
             style={{ fontFamily: "var(--font-body)", color: "var(--color-text-primary)" }}
           >
-            Beginner<span style={{ color: "var(--color-text-muted)" }}>Chef</span>
+            Beginner<span style={{ color: "var(--color-accent)" }}>Chef</span>
           </span>
         </NavLink>
 
-        {/* Center Nav Items */}
-        <div className="hidden md:flex items-center gap-1 absolute left-1/2 -translate-x-1/2">
+        {/* Pages */}
+        <nav
+          aria-label="Main"
+          className="nav-pill hidden md:flex items-center gap-1 p-1.5 absolute left-1/2 -translate-x-1/2 top-4"
+        >
           {items.map((item) => (
             <NavLink key={item.to} to={item.to} className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
               {item.label}
             </NavLink>
           ))}
-        </div>
+        </nav>
 
-        {/* Right side */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        {/* Network, balance, wallet */}
+        <div className="nav-pill flex items-center gap-2 sm:gap-3 p-1.5 pl-1.5 sm:pl-2">
           {onRightChain && (
             <span
               className="text-xs font-medium px-3 py-1.5 hidden lg:inline-flex items-center gap-1.5"
               style={{
                 color: "var(--color-text-muted)",
-                background: "var(--color-surface)",
+                background: "var(--color-surface-high)",
                 border: "1px solid var(--color-surface-border)",
                 borderRadius: "6px",
               }}
@@ -82,20 +81,27 @@ export function Navbar() {
 
           <ConnectButton />
         </div>
-      </nav>
+      </header>
 
       {/* ── Mobile Nav ── */}
-      <div className="md:hidden flex gap-1 mx-4 mt-3 overflow-x-auto pb-1">
+      <nav
+        aria-label="Main (mobile)"
+        className={`md:hidden flex gap-1 overflow-x-auto ${
+          isLanding ? "absolute top-[4.75rem] inset-x-4 z-40" : "mx-4 mt-3 pb-1"
+        }`}
+      >
         {items.map((item) => (
           <NavLink
             key={item.to}
             to={item.to}
-            className={({ isActive }) => `nav-link text-xs whitespace-nowrap ${isActive ? "active" : ""}`}
+            className={({ isActive }) =>
+              `nav-link text-xs whitespace-nowrap ${isLanding ? "nav-pill" : ""} ${isActive ? "active" : ""}`
+            }
           >
             {item.label}
           </NavLink>
         ))}
-      </div>
+      </nav>
     </>
   );
 }

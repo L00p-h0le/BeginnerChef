@@ -2,8 +2,10 @@ import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { Toaster } from "sonner";
 import { Navbar } from "./components/Navbar";
-import { LandingPage } from "./components/LandingPage";
 import { Dashboard } from "./components/Dashboard";
+
+// The landing page carries GSAP (and lazily three.js and the footer mesh): app users never download it.
+const Landing = lazy(() => import("./components/Landing"));
 
 // Secondary pages are code-split: their JS downloads the first time you open them.
 const FaucetPage = lazy(() => import("./components/FaucetPage").then((m) => ({ default: m.FaucetPage })));
@@ -26,7 +28,14 @@ function App() {
       <Toaster theme="light" position="bottom-right" richColors closeButton />
       <Navbar />
       <Routes>
-        <Route path="/" element={<LandingPage />} />
+        <Route
+          path="/"
+          element={
+            <Suspense fallback={<div className="h-[100svh]" style={{ background: "var(--color-ink)" }} />}>
+              <Landing />
+            </Suspense>
+          }
+        />
         <Route path="/dashboard" element={<Page><Dashboard /></Page>} />
         <Route path="/faucet" element={<Page><FaucetPage /></Page>} />
         <Route path="/history" element={<Page><HistoryPage /></Page>} />

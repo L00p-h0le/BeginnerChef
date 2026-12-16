@@ -36,7 +36,7 @@ export function FaucetPage() {
   return (
     <div>
       <div className="mb-8">
-        <h1 className="scanline-title text-4xl sm:text-5xl md:text-6xl mb-3">Faucet</h1>
+        <h1 className="page-title text-4xl sm:text-5xl md:text-6xl mb-3">Faucet</h1>
         <p className="text-lg font-bold" style={{ color: "#000000" }}>
           Mint free test tokens to try staking on {CHAIN_LABEL}.
         </p>
